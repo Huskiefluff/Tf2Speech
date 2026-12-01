@@ -92,29 +92,38 @@ To run without building: `python src/main_32bit_simple.py`
 
 ### Step 2: Configure Windows Sound Settings
 
-1. Open **Windows Sound Settings** (right-click speaker icon → Sound settings)
-2. Set your normal speakers/headphones as the **default playback device**
-3. Note that "VoiceMeeter Input" now exists as an audio device
+1. Open **Windows Sound Settings** (right-click speaker icon → Sound settings → More sound settings)
+2. **Playback** tab: keep your normal speakers/headphones as the **default device**
+3. **Recording** tab: make `Voicemeeter Out B1` (older versions: "VoiceMeeter Output") the **default device**. TF2 has no microphone picker - it always uses the Windows default recording device, so this is how the TTS gets into the game.
 
 ### Step 3: Configure TF2Speech
 
 1. Launch `TTS_TF2_64BIT.exe`
 2. In the **Audio Devices** tab, select `VoiceMeeter Input`
-3. In the **Settings** tab, set **Game Log File** to TF2's log, e.g.
+3. In the **Settings** tab, type or paste the full path of TF2's log into **Game Log File**, e.g.
    `C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\log.txt`
-4. Configure voices as desired, then press **✓ Apply**
+   - It must be *your* TF2 folder. If Steam has TF2 on another drive it's something like `D:\SteamLibrary\steamapps\common\Team Fortress 2\tf\log.txt`. Not sure? In Steam, right-click TF2 → Manage → Browse local files, open the `tf` folder, and copy the path from the address bar (then add `\log.txt`).
+   - No quotes around it. `log.txt` itself only appears once TF2 has started with `tts.cfg` (Step 4) - that's fine, TF2Speech waits for it.
+4. Set **Admin Username** to your exact TF2 name (so your stop/block/mute keys work)
+5. Configure voices as desired, then press **✓ Apply**
+6. Press **Start TTS**. TF2Speech only listens to chat after you press it - do this every time you open it. The window says "TTS started".
 
 ### Step 4: Configure Team Fortress 2
 
-Copy the `tts.cfg` file from the `tf2_cfg` folder to your TF2 cfg folder:
+Copy the `tts.cfg` file from the `tf2_cfg` folder (or the release zip) to your TF2 cfg folder:
 ```
 Steam\steamapps\common\Team Fortress 2\tf\cfg\
 ```
 
-Add this line to your `autoexec.cfg` (create it if it doesn't exist):
+Add this line to your `autoexec.cfg` in that same folder (create it with Notepad if it doesn't exist):
 ```
 exec tts.cfg
 ```
+
+Start TF2 and open the console (`~`): it should say **TTS Config has been sucessfully loaded**. If it doesn't:
+- Windows may have saved the file as `autoexec.cfg.txt` or `tts.cfg.txt`. Turn on file name extensions (File Explorer → View → Show → File name extensions) and remove the `.txt`.
+- Using **mastercomfig**? Put `exec tts.cfg` in `tf\cfg\overrides\autoexec.cfg` instead.
+- You can always load it by hand: type `exec tts.cfg` in the console.
 
 **What tts.cfg does:**
 - `con_logfile log.txt` - Creates the log file that TF2Speech reads
@@ -124,16 +133,21 @@ exec tts.cfg
 ### Step 5: Configure VoiceMeeter Routing
 
 1. Open VoiceMeeter
-2. Under **Hardware Input 1**, select your microphone
+2. Under **Hardware Input 1**, select your microphone and enable **B1** on that strip (so others hear your mic)
 3. Under **Hardware Out (A1)**, select your speakers/headphones
 4. Enable **A1** on the "Voicemeeter VAIO" strip (so TTS plays to your ears)
 5. Enable **B1** on the "Voicemeeter VAIO" strip (so TTS goes to virtual mic)
 
-### Step 6: Set TF2 Microphone Input
+### Step 6: Turn on voice in TF2
 
-1. In TF2, go to **Options → Voice**
-2. Set microphone to `VoiceMeeter Output`
-3. Enable voice chat
+1. In TF2, go to **Options → Voice** and make sure voice is enabled. (There's no microphone setting there - TF2 uses the Windows default recording device from Step 2.)
+2. Press **Numpad Enter** to turn your mic on. It stays on until you press it again, and it has to be on for people to hear the TTS.
+
+### Step 7: Test it
+
+1. Check that TF2Speech says "TTS started" (Step 3)
+2. Type `!tts hello everyone` in TF2 chat
+3. The chat line shows up in TF2Speech's window and you hear it - and so does everyone else while your mic is on
 
 ---
 
@@ -352,13 +366,16 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ## Troubleshooting
 
-### TTS not speaking
+### TTS not speaking / ignores chat
+- Did you press **Start TTS**? TF2Speech doesn't listen until you do, every time you open it
+- Does chat show up in TF2Speech's window? If not, it isn't reading TF2's log:
+  - The Game Log File path must be *your* TF2 folder (check the drive) and end in `\tf\log.txt`, with no quotes around it. Press ✓ Apply, then Start TTS again
+  - TF2's console must say "TTS Config has been sucessfully loaded" - see [Step 4](#step-4-configure-team-fortress-2) (`.cfg.txt` file names, mastercomfig)
 - Make sure VoiceMeeter is running
 - Check that the Audio Device is set to "VoiceMeeter Input" in TF2Speech
-- Verify the Game Log File path matches your TF2 installation (`...\tf\log.txt`)
 
 ### Others can't hear me
-- In TF2 voice settings, make sure mic is set to "VoiceMeeter Output"
+- Make `Voicemeeter Out B1` (or "VoiceMeeter Output") the Windows **default recording device** - TF2 always uses that one
 - Check VoiceMeeter B1 is enabled on the VAIO strip
 - Make sure you're pressing the voice key (Numpad Enter by default)
 

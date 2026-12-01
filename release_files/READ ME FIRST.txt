@@ -12,13 +12,21 @@ QUICK START
 1. Install VoiceMeeter (free): https://vb-audio.com/Voicemeeter/  - it carries the TTS into your microphone.
 2. Extract this folder anywhere, e.g. C:\TF2Speech, and run TTS_TF2_64BIT.exe.
 3. Audio Devices tab: pick "VoiceMeeter Input".
-   Settings tab: set Game Log File to TF2's log, e.g.
+   Settings tab: type the full path of TF2's log into Game Log File, e.g.
      C:\Program Files (x86)\Steam\steamapps\common\Team Fortress 2\tf\log.txt
-   then press "✓ Apply".
-4. Copy tts.cfg into TF2's cfg folder (...\Team Fortress 2\tf\cfg\) and add this line to autoexec.cfg there:
+   It must be YOUR TF2 folder - on another drive it's like D:\SteamLibrary\steamapps\common\Team Fortress 2\tf\log.txt
+   (Steam: right-click TF2 > Manage > Browse local files). No quotes around it.
+   Set Admin Username to your exact TF2 name, then press "✓ Apply".
+4. Press "Start TTS". TF2Speech only listens to chat after you press it - every time you open it.
+5. Copy tts.cfg into TF2's cfg folder (...\Team Fortress 2\tf\cfg\) and add this line to autoexec.cfg there:
      exec tts.cfg
-5. Route VoiceMeeter to your ears and to the virtual mic, and pick "VoiceMeeter Output" as TF2's microphone.
-   Step by step: see "Setup Guide" in the full guide (link above).
+   Start TF2: the console (~) should say "TTS Config has been sucessfully loaded". If it doesn't, Windows may
+   have named the file autoexec.cfg.txt (turn on File name extensions in File Explorer and remove the .txt),
+   or you use mastercomfig (put the line in tf\cfg\overrides\autoexec.cfg instead).
+6. Route VoiceMeeter to your ears and to the virtual mic, and make "Voicemeeter Out B1" the Windows DEFAULT
+   recording device - TF2 always uses that one. Step by step: see "Setup Guide" in the full guide (link above).
+7. Test: press Numpad Enter (mic on) and type  !tts hello  in TF2 chat. The line shows up in TF2Speech's window
+   and you hear it.
 
 Your settings are saved in config.json next to the exe. The DJ, soundboard and Piper voices download the free
 tools they need into this folder the first time you use them - nothing is installed in Windows.
