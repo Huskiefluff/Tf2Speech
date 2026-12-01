@@ -1,6 +1,20 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.0
+------
+- Retro voices (Voices tab):
+  - SAM, the 1982 voice of the Commodore 64, Atari and Apple II, is built in with its six original presets:
+    [SAM] SAM, Elf, Little Robot, Stuffy Guy, Little Old Lady and Extra-Terrestrial.
+  - eSpeak NG robot voices - [eSpeak] Standard, Klatt 3, Klatt 4 and Klatt 6 - one free 13 MB download from
+    eSpeak NG's official GitHub page. Nothing is installed in Windows.
+  Both work everywhere voices do: !tts /v, voice commands, per-player and random voices, the DJ voice, with
+  their own volume sliders. If eSpeak NG is removed, players set to an [eSpeak] voice get the default voice.
+- Speech is on as soon as TF2Speech opens - no more pressing Start TTS every time. Settings > Start-up >
+  "Start TTS when TF2Speech opens" turns it off. If no Game Log File is set yet, it says so instead.
+- Fixed: when downloading Piper or a Piper voice failed, the reason wasn't shown.
+
+
 v1.1.3
 ------
 - DECtalk no longer stops working after TF2Speech has been open for a while. Its sound files go in a

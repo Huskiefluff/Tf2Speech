@@ -24,6 +24,7 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **Soundboard** *(new)* - Sven Co-op style chat sounds: type `yee`, everyone hears it
 - **More voices** *(new)* - Make Windows' extra voices usable, and download free natural-sounding [Piper](https://github.com/rhasspy/piper) voices in dozens of languages with one click
 - **Updates itself** *(new)* - Finds new releases on GitHub and updates with one click, keeping your settings
+- **Retro voices** *(new in v1.2.0)* - SAM, the 1982 Commodore 64 / Atari / Apple II voice, built in with its six original presets, and classic eSpeak NG robot voices as a free one-click download
 - **Classic SAPI 4 voices** *(new, optional)* - If the old SAPI 4 voices are installed on your PC (Microsoft Sam 4.0, L&H TruVoice...), they work too - including a ready-made BonziBuddy voice
 - **TextAloud voices** *(new, optional)* - If you own TextAloud 3 voices (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
 - **New look** *(new)* - A flat Light / Dark / Match Windows look, or the Classic look; every part resizes smoothly, tabs scroll instead of getting cut off, sharp at any Windows scaling
@@ -74,7 +75,7 @@ The zip also has `VOICES.txt` (every kind of voice TF2Speech can use and what th
 
 3. Find the executable in `dist/`
 
-The small SAPI 4 helper `src/sapi4_tts.exe` comes ready-built. To rebuild it after changing `tools/sapi4_tts/sapi4_tts.cpp`, run `tools/sapi4_tts/build_sapi4_tts.bat` (needs the Visual Studio C++ build tools).
+The small SAPI 4 helper `src/sapi4_tts.exe` comes ready-built. To rebuild it after changing `tools/sapi4_tts/sapi4_tts.cpp`, run `tools/sapi4_tts/build_sapi4_tts.bat` (needs the Visual Studio C++ build tools). The same goes for SAM: `src/sam.exe` is built from `tools/sam/src` by `tools/sam/build_sam.bat`.
 
 To make a release zip after building: `python tools/make_release.py 1.1.0` (same Python that built the exe) - it adds `tts.cfg`, the notes in `release_files/` and the licence notices, and nothing personal from `dist\`.
 
@@ -106,7 +107,7 @@ To run without building: `python src/main_32bit_simple.py`
    - No quotes around it. `log.txt` itself only appears once TF2 has started with `tts.cfg` (Step 4) - that's fine, TF2Speech waits for it.
 4. Set **Admin Username** to your exact TF2 name (so your stop/block/mute keys work)
 5. Configure voices as desired, then press **✓ Apply**
-6. Press **Start TTS**. TF2Speech only listens to chat after you press it - do this every time you open it. The window says "TTS started".
+6. Press **Start TTS** - the window says "TTS started". From then on TF2Speech starts listening by itself whenever you open it (**Settings → Start-up → Start TTS when TF2Speech opens** - untick it if you'd rather press Start TTS yourself).
 
 ### Step 4: Configure Team Fortress 2
 
@@ -200,7 +201,7 @@ The `!tts` prefix can be changed per game in the Settings tab.
 **DECtalk voices (included):**
 - Perfect Paul, Harry, Frank, Betty, Wendy, Dennis, Kit, Ursula, Rita
 
-**More voices:** see [Voices](#voices) - Windows' extra voices, free Piper voices (`[Piper] ...`) and classic SAPI 4 voices (`[SAPI4] ...`) show up in every voice list.
+**More voices:** see [Voices](#voices) - Windows' extra voices, free Piper voices (`[Piper] ...`), retro SAM and eSpeak NG voices (`[SAM] ...`, `[eSpeak] ...`) and classic SAPI 4 voices (`[SAPI4] ...`) show up in every voice list.
 
 **Hiding voices:** in the Voice Commands tab, select voices in the list of available voices and press **Hide / Unhide Selected**. Hidden voices are marked *(hidden)* there, left out of every other voice list and never given out at random. Select them and press it again to bring them back.
 
@@ -290,6 +291,13 @@ The **Voices** tab gets you more voices:
 - **Windows voices** - Windows can add voices and languages (Settings → Time & language → Speech → Add voices). Windows keeps those apart from the voices programs like TF2Speech can use, so after adding some press **Make them usable here** - Windows asks for admin permission once - and restart TF2Speech. **Undo** removes them again. Many PCs already have a few of these (e.g. Microsoft Mark).
 - **Free voices (Piper)** - natural-sounding neural voices that run on your PC, in dozens of languages. Pick one, press **Download** (20-130 MB each; the small Piper program is fetched the first time) and **Test**. They appear in every voice list as `[Piper] en_US-ryan-medium` and work like the other voices - `!stop`, mutes, the output device and the music ducking all apply. Downloads are checked against the voice list's checksums.
 
+### Retro voices: SAM and eSpeak NG
+
+- **SAM** (Software Automatic Mouth, 1982) - the talking voice of the Commodore 64, the Atari 8-bit computers and the Apple II, built in with its six original presets: `[SAM] SAM`, `Elf`, `Little Robot`, `Stuffy Guy`, `Little Old Lady` and `Extra-Terrestrial`. It's the reverse-engineered C version by Sebastian Macke and others ([s-macke/SAM](https://github.com/s-macke/SAM)), built unmodified as `sam.exe` (source in [tools/sam](tools/sam)). SAM has no licence - its original publisher, Don't Ask Software (later SoftVoice, Inc.), can't be reached and its authors call it abandonware; see `THIRD-PARTY-NOTICES.txt`.
+- **eSpeak NG** - classic robot voices: `[eSpeak] Standard`, `Klatt 3`, `Klatt 4` and `Klatt 6`. Press **Download eSpeak NG (13 MB)** in the Voices tab: it fetches eSpeak NG 1.52.0 from its [official GitHub release](https://github.com/espeak-ng/espeak-ng/releases/tag/1.52.0), checks its checksum and unpacks it into the voices folder - nothing is installed in Windows and no admin rights are needed. eSpeak NG is GPL 3.0 and runs as its own program, so it isn't part of TF2Speech.
+
+Both have a **Test** button and their own volume slider under **Retro voices** in the Voices tab, and work like every other voice (`!stop`, mutes, the output device, the music ducking).
+
 ### Classic SAPI 4 voices (optional)
 
 The old SAPI 4 voices from the late 90s - Microsoft Sam / Mike / Mary 4.0 and their variants, Lernout & Hauspie TruVoice (BonziBuddy's voice) and others - work too, if they are installed on your PC. They appear in every voice list as `[SAPI4] ...`, plus a ready-made **`[SAPI4] Bonzi`** (TruVoice Adult Male #2 at BonziBuddy's pitch and speed). The **Voices** tab shows what was found and has a **Test** button and a volume slider.
@@ -367,7 +375,7 @@ DECtalk supports phoneme commands for songs and sound effects!
 ## Troubleshooting
 
 ### TTS not speaking / ignores chat
-- Did you press **Start TTS**? TF2Speech doesn't listen until you do, every time you open it
+- Does TF2Speech's window say "TTS started"? If not, press **Start TTS** (it starts by itself when TF2Speech opens, unless **Settings → Start-up** is unticked)
 - Does chat show up in TF2Speech's window? If not, it isn't reading TF2's log:
   - The Game Log File path must be *your* TF2 folder (check the drive) and end in `\tf\log.txt`, with no quotes around it. Press ✓ Apply, then Start TTS again
   - TF2's console must say "TTS Config has been sucessfully loaded" - see [Step 4](#step-4-configure-team-fortress-2) (`.cfg.txt` file names, mastercomfig)
@@ -398,6 +406,14 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.0
+
+- **Retro voices** (Voices tab): SAM, the 1982 Commodore 64 / Atari / Apple II voice, is built in with its six original presets (`[SAM] SAM`, `Elf`, `Little Robot`, `Stuffy Guy`, `Little Old Lady`, `Extra-Terrestrial`), and eSpeak NG robot voices (`[eSpeak] Standard`, `Klatt 3`, `Klatt 4`, `Klatt 6`) are one free 13 MB download - see [Retro voices](#retro-voices-sam-and-espeak-ng)
+- **Speech is on as soon as TF2Speech opens** - no more pressing Start TTS every time. **Settings → Start-up → Start TTS when TF2Speech opens** turns it off
+- When downloading Piper or a Piper voice fails, the reason is shown again
 
 ---
 

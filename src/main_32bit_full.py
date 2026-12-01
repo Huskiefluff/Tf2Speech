@@ -105,13 +105,23 @@ except Exception as e:
 
 
 try:
-    import voice_installer  # more Windows voices, free Piper voices
-    from voice_installer import PIPER_PREFIX
+    import voice_installer  # more Windows voices, free Piper voices, eSpeak NG
+    from voice_installer import PIPER_PREFIX, ESPEAK_PREFIX
     VOICES_AVAILABLE = True
 except Exception as e:
     logger.warning(f"Voice downloads not available: {e}")
     VOICES_AVAILABLE = False
     PIPER_PREFIX = "[Piper] "
+    ESPEAK_PREFIX = "[eSpeak] "
+
+try:
+    import sam_voice  # SAM (Software Automatic Mouth, 1982: C64 / Atari / Apple II) via sam.exe
+    from sam_voice import PREFIX as SAM_PREFIX
+    SAM_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"SAM voices not available: {e}")
+    SAM_AVAILABLE = False
+    SAM_PREFIX = "[SAM] "
 
 
 try:
@@ -134,9 +144,11 @@ except Exception as e:
 
 
 def is_special_voice(name):
-    """DECtalk, TextAloud and Piper voices are played by the speech thread itself, not by the Windows voice worker"""
+    """DECtalk, TextAloud, Piper, SAPI 4, SAM and eSpeak voices are played by the speech thread itself, not by the
+    Windows voice worker"""
     return bool(name) and (name.startswith("[DECtalk] ") or name.startswith(TEXTALOUD_PREFIX)
-                           or name.startswith(PIPER_PREFIX) or name.startswith(SAPI4_PREFIX))
+                           or name.startswith(PIPER_PREFIX) or name.startswith(SAPI4_PREFIX)
+                           or name.startswith(SAM_PREFIX) or name.startswith(ESPEAK_PREFIX))
 
 # Try to import DECtalk native with fallback
 try:
@@ -464,6 +476,11 @@ class TTSReplicaWASAPI:
         # Old SAPI 4 voices (Microsoft Sam 4.0, TruVoice/BonziBuddy...) if SAPI 4 is installed on this PC
         self.sapi4 = sapi4_voice.Sapi4Voices() if SAPI4_AVAILABLE else None
         self.sapi4_volume = float(self.config.get('sapi4_volume', 1.0))
+        # Retro voices: SAM is built in, eSpeak NG is a free download into the voices folder
+        self.sam = sam_voice.SamVoices() if SAM_AVAILABLE else None
+        self.sam_volume = float(self.config.get('sam_volume', 1.0))
+        self.espeak = voice_installer.EspeakVoices(self.voices_dir) if VOICES_AVAILABLE else None
+        self.espeak_volume = float(self.config.get('espeak_volume', 1.0))
 
         # Now initialize audio AFTER all required attributes are set
         self.init_audio()
@@ -536,6 +553,26 @@ class TTSReplicaWASAPI:
                 updater.clean_up(updater.app_dir())
             if self.config.get('check_updates', True):
                 self.root.after(8000, self.start_update_check)
+
+        # Start listening to chat as soon as the window is up, unless switched off (Settings > Start-up)
+        if self.config.get('auto_start_tts', True):
+            self.root.after(500, self.auto_start_tts)
+
+    def auto_start_tts(self):
+        """Start TTS by itself when TF2Speech opens. With no Game Log File set yet, it says what to do instead of
+        the error box the Start TTS button shows."""
+        if self.is_running:
+            return
+        if not self.log_path_var.get().strip():
+            self.chat_display.insert(tk.END, "Set the Game Log File in the Settings tab and press Apply, "
+                                             "then press Start TTS.\n")
+            return
+        logger.info("Starting TTS by itself (Settings > Start-up)")
+        self.start_tts()
+
+    def on_auto_start_changed(self):
+        self.config['auto_start_tts'] = bool(self.auto_start_var.get())
+        self.save_config()
 
     def init_audio(self):
         """Initialize WASAPI audio manager"""
@@ -1093,7 +1130,7 @@ class TTSReplicaWASAPI:
             'voices': ['default_voice', 'hidden_voices', 'dectalk_profiles', 'dectalk_volume', 'dectalk_enabled',
                        'random_voice_enabled', 'random_voice_exclusions', 'voice_toggle_command',
                        'textaloud_enabled', 'textaloud_volume', 'textaloud_voices', 'textaloud_idle_minutes',
-                       'piper_volume', 'sapi4_volume'],
+                       'piper_volume', 'sapi4_volume', 'sam_volume', 'espeak_volume'],
             'voice_commands': ['voice_commands'],
             'user_voices': ['user_voice_preferences'],
             'announcements': ['announcements', 'announcement_enabled', 'announcement_voice'],
@@ -1832,6 +1869,13 @@ class TTSReplicaWASAPI:
         self.update_status_label = ttk.Label(update_row, text=f"You have v{APP_VERSION}", style='Hint.TLabel')
         self.update_status_label.pack(side=tk.LEFT)
 
+        # Start-up: speech is on as soon as TF2Speech opens (default), or only after pressing Start TTS
+        ttk.Label(settings_frame, text="Start-up").grid(row=12, column=0, sticky=tk.W, padx=10, pady=5)
+        self.auto_start_var = tk.BooleanVar(value=self.config.get('auto_start_tts', True))
+        ttk.Checkbutton(settings_frame, text="Start TTS when TF2Speech opens", variable=self.auto_start_var,
+                        command=self.on_auto_start_changed).grid(row=12, column=1, columnspan=2, sticky=tk.W,
+                                                                 padx=10, pady=5)
+
         ttk.Button(config_frame, text="Export Config", command=self.export_config).pack(side=tk.LEFT, padx=5, pady=5)
         ttk.Button(config_frame, text="Import Config", command=self.import_config).pack(side=tk.LEFT, padx=5, pady=5)
         ttk.Button(config_frame, text="Reset to Defaults", command=self.reset_config).pack(side=tk.LEFT, padx=5, pady=5)
@@ -2240,6 +2284,45 @@ class TTSReplicaWASAPI:
         self.sapi4_volume_label.pack(side=tk.LEFT, padx=px(4))
         self.sapi4_volume_var.trace('w', self.update_sapi4_volume_label)
 
+        rf = ttk.LabelFrame(tab, text="Retro voices (SAM and eSpeak NG)", padding=px(8))
+        rf.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(rf, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
+            "SAM (Software Automatic Mouth, 1982) is the voice of the Commodore 64, Atari and Apple II - built in as "
+            "[SAM] SAM, Elf, Little Robot, Stuffy Guy, Little Old Lady and Extra-Terrestrial. eSpeak NG is a free "
+            "robot voice (GPL-3, a one-time 13 MB download from its official GitHub page) - [eSpeak] Standard, "
+            "Klatt 3, Klatt 4 and Klatt 6. Both play like DECtalk: same output device, !stop and mutes.")).pack(anchor='w')
+        self._volume_vars = {}
+        row = ttk.Frame(rf)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        ttk.Label(row, text="SAM:", width=8).pack(side=tk.LEFT)
+        sam_names = list(sam_voice.PRESETS) if SAM_AVAILABLE else []
+        self.sam_test_var = tk.StringVar(value=sam_names[0] if sam_names else '')
+        ttk.Combobox(row, textvariable=self.sam_test_var, values=sam_names, state='readonly',
+                     width=20).pack(side=tk.LEFT)
+        ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(SAM_PREFIX + self.sam_test_var.get())
+                   ).pack(side=tk.LEFT, padx=px(6))
+        self.add_volume_slider(row, 'sam_volume')
+        row = ttk.Frame(rf)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        ttk.Label(row, text="eSpeak:", width=8).pack(side=tk.LEFT)
+        espeak_names = list(voice_installer.ESPEAK_VOICES) if VOICES_AVAILABLE else []
+        self.espeak_test_var = tk.StringVar(value=espeak_names[0] if espeak_names else '')
+        ttk.Combobox(row, textvariable=self.espeak_test_var, values=espeak_names, state='readonly',
+                     width=20).pack(side=tk.LEFT)
+        ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(ESPEAK_PREFIX + self.espeak_test_var.get())
+                   ).pack(side=tk.LEFT, padx=px(6))
+        self.add_volume_slider(row, 'espeak_volume')
+        row = ttk.Frame(rf)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        self.espeak_status = ttk.Label(row, text="")
+        self.espeak_status.pack(side=tk.LEFT)
+        self.espeak_btn = ttk.Button(row, text="")
+        self.espeak_btn.pack(side=tk.LEFT, padx=px(6))
+        self.espeak_progress = ttk.Label(rf, text="", style='Hint.TLabel')
+        self.espeak_progress.pack(anchor='w', pady=(px(4), 0))
+        self.espeak_busy = False
+        self.refresh_espeak_label()
+
         pf = ttk.LabelFrame(tab, text="Free voices (Piper)", padding=px(8))
         pf.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
         ttk.Label(pf, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
@@ -2334,6 +2417,96 @@ class TTSReplicaWASAPI:
         if getattr(self, '_volume_save_job', None):
             self.root.after_cancel(self._volume_save_job)
         self._volume_save_job = self.root.after(500, self.save_config)
+
+    # Retro voices (SAM, eSpeak NG)
+    def add_volume_slider(self, row, key):
+        """'Volume: [slider] 100%' for the volume self.<key> (saved in config[key])"""
+        px = self.px
+        ttk.Label(row, text="Volume:").pack(side=tk.LEFT, padx=(px(16), px(4)))
+        var = tk.DoubleVar(value=getattr(self, key))
+        self._volume_vars[key] = var  # tkinter forgets a variable whose Python object is gone
+        ttk.Scale(row, from_=0.0, to=1.5, variable=var, orient=tk.HORIZONTAL, length=px(160)).pack(side=tk.LEFT)
+        label = ttk.Label(row, text=f"{int(getattr(self, key) * 100)}%")
+        label.pack(side=tk.LEFT, padx=px(4))
+
+        def changed(*args):
+            volume = var.get()
+            label.config(text=f"{int(volume * 100)}%")
+            setattr(self, key, volume)
+            self.config[key] = volume
+            if getattr(self, '_volume_save_job', None):
+                self.root.after_cancel(self._volume_save_job)
+            self._volume_save_job = self.root.after(500, self.save_config)
+        var.trace_add('write', changed)
+
+    def test_retro_voice(self, voice_name):
+        found = self.retro_engine(voice_name)
+        if not found:
+            if voice_name.startswith(ESPEAK_PREFIX):
+                self.espeak_progress.config(text="Download eSpeak NG first (the button above).")
+            return
+        engine, name, volume = found
+
+        def work():
+            from temp_utils import get_temp_file, release_temp_file
+            wav = get_temp_file(suffix='.wav', prefix='tts_retro_')
+            try:
+                if engine.render(f"Hello, this is {name}.", name, wav):
+                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'), volume)
+            except Exception as e:
+                logger.error(f"Testing {voice_name} failed: {e}")
+            finally:
+                release_temp_file(wav)
+        threading.Thread(target=work, daemon=True).start()
+
+    def refresh_espeak_label(self):
+        if not hasattr(self, 'espeak_status'):
+            return
+        if self.espeak and self.espeak.available():
+            self.espeak_status.config(text="eSpeak NG is downloaded.")
+            self.espeak_btn.config(text="Remove eSpeak NG", command=self.remove_espeak)
+        else:
+            self.espeak_status.config(text="eSpeak NG isn't downloaded yet.")
+            self.espeak_btn.config(text="Download eSpeak NG (13 MB)", command=self.download_espeak)
+
+    def download_espeak(self):
+        if self.espeak_busy or not VOICES_AVAILABLE:
+            return
+        self.espeak_busy = True
+        last = {'t': 0}
+
+        def progress(done, total):
+            if time.time() - last['t'] < 0.2 and done < total:
+                return
+            last['t'] = time.time()
+            pct = f" {done * 100 // total}%" if total else ""
+            self.run_on_gui(lambda: self.espeak_progress.config(text=f"Downloading eSpeak NG{pct}"))
+
+        def work():
+            try:
+                voice_installer.install_espeak(self.voices_dir, progress=progress)
+                self.run_on_gui(lambda: (self.espeak_progress.config(
+                    text="eSpeak NG downloaded - its voices are in the voice lists as [eSpeak] ..."),
+                    self.refresh_espeak_label(), self.refresh_all_voice_lists()))
+            except Exception as e:
+                logger.error(f"eSpeak NG download failed: {e}")
+                self.run_on_gui(lambda m=str(e): self.espeak_progress.config(text=f"eSpeak NG download failed: {m}"))
+            finally:
+                self.espeak_busy = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def remove_espeak(self):
+        if self.espeak_busy or not messagebox.askyesno(
+                "eSpeak NG", "Remove eSpeak NG from this PC?\n\nIts voices disappear from the lists; players set to "
+                "an [eSpeak] voice get the Default Voice instead. You can download it again any time.", parent=self.root):
+            return
+        try:
+            voice_installer.remove_espeak(self.voices_dir)
+            self.espeak_progress.config(text="eSpeak NG removed.")
+        except OSError as e:
+            self.espeak_progress.config(text=f"Couldn't remove eSpeak NG (is it speaking?): {e}")
+        self.refresh_espeak_label()
+        self.refresh_all_voice_lists()
 
     # Windows voices
     def refresh_windows_voice_label(self):
@@ -2457,7 +2630,8 @@ class TTSReplicaWASAPI:
                     self.run_on_gui(then)
             except Exception as e:
                 logger.error(f"Piper download failed: {e}")
-                self.run_on_gui(lambda: self.piper_progress.config(text=f"Piper download failed: {e}"))
+                # m=str(e): Python forgets e when the except block ends, before the GUI thread runs this
+                self.run_on_gui(lambda m=str(e): self.piper_progress.config(text=f"Piper download failed: {m}"))
             finally:
                 self.piper_busy = False
         threading.Thread(target=work, daemon=True).start()
@@ -2484,7 +2658,7 @@ class TTSReplicaWASAPI:
                     self.fill_piper_list(), self.refresh_textaloud_lists()))
             except Exception as e:
                 logger.error(f"Voice download failed: {e}")
-                self.run_on_gui(lambda: self.piper_progress.config(text=f"Download failed: {e}"))
+                self.run_on_gui(lambda m=str(e): self.piper_progress.config(text=f"Download failed: {m}"))
             finally:
                 self.piper_busy = False
         threading.Thread(target=work, daemon=True).start()
@@ -2547,7 +2721,8 @@ GETTING STARTED
 1. Settings tab: pick the game (or + Add Game) and check its log file path.
 2. Audio Devices tab: pick where the voices play (e.g. "VoiceMeeter Input" to send them into voice chat).
 3. Add yourself under ADMINS on the right and press Save.
-4. Press Start TTS.
+4. Press Start TTS. From then on it starts by itself when TF2Speech opens (switch that off under
+   Settings > Start-up if you'd rather press Start TTS yourself).
 In the game's console the log must be on: con_logfile log.txt (the TTS reads it; nothing is sent to the game).
 
 WHAT PLAYERS TYPE
@@ -2595,8 +2770,8 @@ The keys write a line into the log as if you had typed it, without anything appe
 Change the name in tts.cfg (echo YourName : !stop) to your own Steam name.
 
 OTHER
-  Voices tab: Windows' extra voices, free Piper voices, and old SAPI 4 voices (Sam 4.0, TruVoice -
-    [SAPI4] Bonzi) if SAPI 4 is installed.
+  Voices tab: Windows' extra voices, free Piper voices, old SAPI 4 voices (Sam 4.0, TruVoice -
+    [SAPI4] Bonzi) if SAPI 4 is installed, and retro voices: SAM (C64 / Atari, built in) and eSpeak NG.
   Long-form box: longer text or DECtalk songs, spoken in the voice you pick next to it.
   Quick Speak: try a line out loud. Apply saves the Settings tab.
   Announcements tab: what the TTS says when someone is blocked, muted, requests a song...
@@ -3548,6 +3723,15 @@ OTHER
                             logger.warning("Piper voice unavailable, using the default voice")
                             self.apply_default_voice()
                             self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                    elif current_voice and (current_voice.startswith(SAM_PREFIX)
+                                            or current_voice.startswith(ESPEAK_PREFIX)):
+                        logger.info(f"Using retro voice: {current_voice}")
+                        if self.speak_retro(text_to_speak, current_voice, msg.get('username')):
+                            used_special_voice = True
+                        else:
+                            logger.warning("Retro voice unavailable, using the default voice")
+                            self.apply_default_voice()
+                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
                     elif current_voice and current_voice.startswith(TEXTALOUD_PREFIX):
                         logger.info(f"Using TextAloud voice: {current_voice}")
                         if self.speak_textaloud(text_to_speak, current_voice, msg.get('username')):
@@ -3626,12 +3810,16 @@ OTHER
 
     # TextAloud voices (Will From Afar etc.)
     def extra_voice_names(self):
-        """TextAloud and Piper voices for the voice lists"""
+        """TextAloud, Piper, SAPI 4, SAM and eSpeak voices for the voice lists"""
         names = self.textaloud_voice_names()
         if getattr(self, 'piper', None):
             names += self.piper.voice_names()
         if getattr(self, 'sapi4', None):
             names += self.sapi4.voice_names()
+        if getattr(self, 'sam', None):
+            names += self.sam.voice_names()
+        if getattr(self, 'espeak', None):
+            names += self.espeak.voice_names()
         return names
 
     def textaloud_voice_names(self):
@@ -3749,6 +3937,42 @@ OTHER
             return True
         except Exception as e:
             logger.error(f"Piper voice '{voice_name}' failed: {e}")
+            return False
+        finally:
+            release_temp_file(wav_path)
+
+    def retro_engine(self, voice_name):
+        """(engine, voice, volume) for a [SAM] or [eSpeak] voice, or None if its engine isn't there"""
+        if voice_name.startswith(SAM_PREFIX) and self.sam and self.sam.available():
+            return self.sam, voice_name[len(SAM_PREFIX):], self.sam_volume
+        if voice_name.startswith(ESPEAK_PREFIX) and self.espeak and self.espeak.available():
+            return self.espeak, voice_name[len(ESPEAK_PREFIX):], self.espeak_volume
+        return None
+
+    def speak_retro(self, text, voice_name, username):
+        """Speak one message in a SAM or eSpeak NG voice: the engine writes a WAV, which plays like DECtalk (same
+        output device, !stop, mutes and music ducking). False if the engine couldn't do it."""
+        from temp_utils import get_temp_file, release_temp_file
+        player = getattr(self, 'dectalk_native', None)
+        found = self.retro_engine(voice_name)
+        if not (found and hasattr(player, '_play_wav')):
+            return False
+        engine, name, volume = found
+        text = spell_abbreviations(text)  # "PST" as letters, like Piper
+
+        wav_path = get_temp_file(suffix='.wav', prefix='tts_retro_')
+        player.stop_requested = False
+
+        def stopped():
+            return player.stop_requested or self.currently_speaking_user != username
+        try:
+            if not engine.render(text, name, wav_path, should_stop=stopped):
+                return stopped()  # cut off by !stop or a mute: not a failure
+            if not stopped():
+                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), volume)
+            return True
+        except Exception as e:
+            logger.error(f"Voice '{voice_name}' failed: {e}")
             return False
         finally:
             release_temp_file(wav_path)

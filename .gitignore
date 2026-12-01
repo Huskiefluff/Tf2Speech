@@ -251,3 +251,7 @@ tools/sapi4_tts/*.obj
 
 # Release zips made by tools/make_release.py
 dist_release/
+
+# SAM build leftovers (the finished helper is src/sam.exe)
+tools/sam/sam.exe
+tools/sam/*.obj

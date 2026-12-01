@@ -17,7 +17,8 @@ QUICK START
    It must be YOUR TF2 folder - on another drive it's like D:\SteamLibrary\steamapps\common\Team Fortress 2\tf\log.txt
    (Steam: right-click TF2 > Manage > Browse local files). No quotes around it.
    Set Admin Username to your exact TF2 name, then press "✓ Apply".
-4. Press "Start TTS". TF2Speech only listens to chat after you press it - every time you open it.
+4. Press "Start TTS". After that it starts by itself whenever TF2Speech opens (Settings > Start-up turns
+   that off).
 5. Copy tts.cfg into TF2's cfg folder (...\Team Fortress 2\tf\cfg\) and add this line to autoexec.cfg there:
      exec tts.cfg
    Start TF2: the console (~) should say "TTS Config has been sucessfully loaded". If it doesn't, Windows may

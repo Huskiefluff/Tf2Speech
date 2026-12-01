@@ -8,6 +8,9 @@ so it takes one Windows admin prompt. An undo file is saved before anything chan
 
 Free voices: Piper (MIT) neural voices, downloaded from the official Piper releases / voice catalog. They're played
 like DECtalk: Piper writes each line to a WAV file.
+
+eSpeak NG (GPL-3): classic robot voices, downloaded from eSpeak NG's official GitHub release when asked for, and
+played the same way.
 """
 
 import os
@@ -209,12 +212,13 @@ class Cancelled(Exception):
     pass
 
 
-def download(url, dest, size=None, md5=None, progress=None, cancel=None):
-    """Download to dest via a .part file; the size and md5 (when known) must match or nothing is kept"""
+def download(url, dest, size=None, md5=None, progress=None, cancel=None, sha256=None):
+    """Download to dest via a .part file; the size and md5 / sha256 (when known) must match or nothing is kept"""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + '.part')
-    digest = hashlib.md5()
+    digest = hashlib.sha256() if sha256 else hashlib.md5()
+    expected = (sha256 or md5 or '').lower()
     done = 0
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'TF2-TTS voice downloader'})
@@ -233,7 +237,7 @@ def download(url, dest, size=None, md5=None, progress=None, cancel=None):
                     progress(done, total)
         if size and done != size:
             raise IOError(f"download incomplete ({done} of {size} bytes)")
-        if md5 and digest.hexdigest() != md5:
+        if expected and digest.hexdigest() != expected:
             raise IOError("download damaged (checksum mismatch)")
         part.replace(dest)
     finally:
@@ -410,3 +414,105 @@ class PiperVoices:
     def shutdown(self):
         for key in list(self.procs):
             self._kill(key)
+
+
+# ---------------------------------------------------------------- eSpeak NG (free retro robot voices)
+# eSpeak NG is GPL-3, so it isn't built into the TTS: it's downloaded from its official GitHub release when asked
+# for, and run as its own program (espeak-ng.exe) for each line.
+ESPEAK_PREFIX = "[eSpeak] "
+ESPEAK_MSI_URL = "https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi"
+ESPEAK_MSI_SIZE = 12765862
+ESPEAK_MSI_SHA256 = "7f673c709ea5dd579d3b5ebb98688cc575328a6ab7438d2bc405b88cedaeafb9"
+# The voices offered: name -> (eSpeak voice: US English + a variant, loudness 0-200, eSpeak's default is 100).
+# Klatt variants use eSpeak's Klatt synthesizer; Klatt 4 is turned down because it clips at full loudness.
+ESPEAK_VOICES = {
+    "Standard": ("en-us", 100),
+    "Klatt 3": ("en-us+klatt3", 100),
+    "Klatt 4": ("en-us+klatt4", 75),
+    "Klatt 6": ("en-us+klatt6", 100),
+}
+ESPEAK_SPEED = 165   # words per minute (eSpeak's default is 175)
+
+
+def espeak_dir(voices_dir):
+    return Path(voices_dir) / 'espeak-ng'
+
+
+def espeak_exe(voices_dir):
+    return espeak_dir(voices_dir) / 'espeak-ng.exe'
+
+
+def install_espeak(voices_dir, progress=None, cancel=None):
+    """Download eSpeak NG 1.52.0 (13 MB, GPL-3, official GitHub release) and unpack it into voices\\espeak-ng.
+    The release is a Windows Installer package; msiexec /a ("administrative install") only copies its files out -
+    nothing is installed or registered in Windows."""
+    import shutil
+    voices_dir = Path(voices_dir)
+    msi = voices_dir / 'espeak-ng-1.52.0.msi'
+    work = voices_dir / 'espeak-ng.unpack'
+    download(ESPEAK_MSI_URL, msi, size=ESPEAK_MSI_SIZE, sha256=ESPEAK_MSI_SHA256, progress=progress, cancel=cancel)
+    try:
+        shutil.rmtree(work, ignore_errors=True)
+        # one string, so the paths can be quoted the way msiexec wants them (no Windows path contains a quote)
+        result = subprocess.run(f'msiexec /a "{msi}" /qn TARGETDIR="{work}"', creationflags=NO_WINDOW, timeout=300)
+        unpacked = work / 'eSpeak NG'
+        if result.returncode != 0 or not (unpacked / 'espeak-ng.exe').exists():
+            raise IOError(f"Windows couldn't unpack eSpeak NG (msiexec exit {result.returncode})")
+        target = espeak_dir(voices_dir)
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.move(str(unpacked), str(target))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        msi.unlink(missing_ok=True)
+    return EspeakVoices(voices_dir).available()
+
+
+def remove_espeak(voices_dir):
+    import shutil
+    folder = espeak_dir(voices_dir)
+    if folder.is_dir() and folder.name == 'espeak-ng':
+        shutil.rmtree(folder)
+
+
+class EspeakVoices:
+    """Speaks with eSpeak NG: espeak-ng.exe writes each line to a WAV file (it takes a fraction of a second)"""
+
+    def __init__(self, voices_dir):
+        self.voices_dir = Path(voices_dir)
+
+    def available(self):
+        return espeak_exe(self.voices_dir).exists() and (espeak_dir(self.voices_dir) / 'espeak-ng-data').is_dir()
+
+    def voice_names(self):
+        return [ESPEAK_PREFIX + name for name in ESPEAK_VOICES] if self.available() else []
+
+    def render(self, text, name, wav_path, should_stop=None, timeout=30):
+        """Write text in eSpeak voice name to wav_path. True when done; False if stopped or eSpeak failed."""
+        if name not in ESPEAK_VOICES:
+            raise ValueError(f"unknown eSpeak voice: {name}")
+        text = ' '.join((text or '').split())
+        if not text:
+            return False
+        if os.path.exists(wav_path):
+            os.remove(wav_path)
+        folder = espeak_dir(self.voices_dir)
+        voice, loudness = ESPEAK_VOICES[name]
+        # --path is needed: without it espeak-ng.exe looks for an installed copy and crashes. The text goes in on
+        # stdin as UTF-8 (-b 1), so nothing in it can be read as an option.
+        proc = subprocess.Popen([str(espeak_exe(self.voices_dir)), f'--path={folder}', '-b', '1', '-v', voice,
+                                 '-a', str(loudness), '-s', str(ESPEAK_SPEED), '-w', str(wav_path), '--stdin'],
+                                cwd=str(folder), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, creationflags=LOW_PRIORITY)
+        try:
+            proc.stdin.write(text.encode('utf-8'))
+            proc.stdin.close()
+        except OSError:
+            pass
+        deadline = time.time() + timeout
+        while proc.poll() is None:
+            if (should_stop and should_stop()) or time.time() > deadline:
+                proc.kill()
+                proc.wait(timeout=3)
+                return False
+            time.sleep(0.02)
+        return proc.returncode == 0 and os.path.exists(wav_path) and os.path.getsize(wav_path) > 44

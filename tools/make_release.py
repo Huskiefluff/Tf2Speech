@@ -62,6 +62,14 @@ licence. Their full licence texts follow the list.
                   DECtalk and object, please open an issue at https://github.com/Huskiefluff/Tf2Speech/issues
   sapi4_tts.exe   TF2Speech's own SAPI 4 helper (MIT, source in tools/sapi4_tts), built with Microsoft Visual
                   C++. No SAPI 4 or voice files from Microsoft or Lernout & Hauspie are included.
+  sam.exe         SAM - Software Automatic Mouth, published in 1982 by Don't Ask Software (later SoftVoice,
+                  Inc.), who hold its copyright. Built unmodified with Microsoft Visual C++ from the
+                  reverse-engineered C version by Sebastian Macke and others, https://github.com/s-macke/SAM
+                  (source in tools/sam). It has no licence: its authors describe SAM as abandonware, as the
+                  company can't be reached. If you hold rights to SAM and object, please open an issue at
+                  https://github.com/Huskiefluff/Tf2Speech/issues
+  (eSpeak NG, GPL-3, isn't included: TF2Speech downloads it from https://github.com/espeak-ng/espeak-ng
+   only when you click its Download button, and runs it as a separate program.)
   PyInstaller     The exe's start-up code (the "bootloader"), GPL 2.0 with an exception that allows programs
                   built with it to be shared under any licence:
                   https://github.com/pyinstaller/pyinstaller/blob/v{pyinstaller}/COPYING.txt

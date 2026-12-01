@@ -32,6 +32,9 @@ datas = [
     # 32-bit helper that speaks with old SAPI 4 voices (built from tools/sapi4_tts)
     (str(project_root / 'src' / 'sapi4_tts.exe'), '.'),
 
+    # SAM (Software Automatic Mouth, 1982), built from tools/sam
+    (str(project_root / 'src' / 'sam.exe'), '.'),
+
     # Create empty temp directory
     (str(project_root / 'voice_data' / 'temp'), 'temp'),
     
@@ -112,6 +115,7 @@ a = Analysis(
         'ui_theme',  # flat Light/Dark and Classic looks, scaling, scrolling tabs, smooth resizing
         'voice_installer',  # Voices tab: Windows' extra voices, free Piper voices
         'sapi4_voice',  # old SAPI 4 voices (Sam 4.0, TruVoice/BonziBuddy) via sapi4_tts.exe
+        'sam_voice',  # SAM (C64 / Atari / Apple II voice) via sam.exe
         'text_normalize',  # emoji and text smileys said by name, Piper spells abbreviations
         'updater',  # new versions from the GitHub releases
         'version',  # APP_VERSION

@@ -16,6 +16,13 @@ Perfect Paul, Harry, Frank, Betty, Wendy, Dennis, Kit, Ursula and Rita - the Moo
 DECtalk's phoneme and singing commands ([:np], [dah<600,20>]...). Nothing to install. DECtalk commands sent with
 any other voice are spoken with DECtalk automatically.
 
+SAM (built in)
+--------------
+SAM - Software Automatic Mouth, 1982 - the talking voice of the Commodore 64, the Atari 8-bit computers and the
+Apple II, with its six original presets:  [SAM] SAM, Elf, Little Robot, Stuffy Guy, Little Old Lady and
+Extra-Terrestrial. Nothing to install. Voices tab -> "Retro voices" has a Test button and a volume slider.
+SAM only knows English letters and numbers; accents are dropped and other signs are skipped.
+
 Windows voices (SAPI 5)
 -----------------------
 The voices that come with Windows (Microsoft David, Zira... depending on your Windows language).
@@ -41,6 +48,15 @@ Natural-sounding neural voices in dozens of languages. They run on your PC - not
 Voices tab -> "Download Piper (22 MB)" the first time -> pick a voice -> "Download" (20-130 MB each) -> "Test".
 They show up as  [Piper] <voice>,  e.g. [Piper] en_US-ryan-medium. Downloads come from the official Piper
 voice list and are checked against its checksums. Each voice has its own licence (see its MODEL_CARD).
+
+eSpeak NG voices (free download)
+--------------------------------
+Classic robot voices: [eSpeak] Standard, Klatt 3, Klatt 4 and Klatt 6 (the Klatt ones use eSpeak's Klatt
+synthesizer, the same kind DECtalk is built on). Voices tab -> "Retro voices" -> "Download eSpeak NG (13 MB)"
+-> "Test". It comes from eSpeak NG's official GitHub release (version 1.52.0, checked against its checksum) and
+is unpacked into TF2Speech's voices folder - nothing is installed in Windows, no admin rights needed. eSpeak NG
+is free software under the GPL 3.0 (https://github.com/espeak-ng/espeak-ng); it runs as its own program and
+isn't part of TF2Speech. "Remove eSpeak NG" deletes it again.
 
 
 IF YOU HAVE THEM INSTALLED - NOT INCLUDED, AND TF2SPEECH CAN'T DOWNLOAD THEM
@@ -83,5 +99,5 @@ and leaves it open. Without TextAloud, the tab is hidden.
 ALL VOICES
 ==========
 !stop, mutes, blocks, the output device and the DJ's music ducking work the same with every kind of voice. If a
-[Piper], [SAPI4] or [TextAloud] voice someone picked isn't available (uninstalled, removed, not working), that
+[Piper], [eSpeak], [SAPI4] or [TextAloud] voice someone picked isn't available (uninstalled, removed, not working), that
 line is spoken in your default voice instead.
