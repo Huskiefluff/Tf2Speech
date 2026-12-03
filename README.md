@@ -409,6 +409,17 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ---
 
+## What's new in v1.2.1
+
+- **Only one copy of TF2Speech runs at a time.** Starting it again - easy to do while the window takes a few seconds to appear - brings the open window to the front. Two copies both read the chat, so every line was spoken twice
+- Fixed: starting a second copy could break the one already running (DECtalk and the other built-in voices went silent and the update check failed until a restart)
+- **Problems leave a trace.** `tts_tf2.log` now gets a "Setup check" when TF2Speech opens (is the Game Log File there and being written, is `tts.cfg` in the game's cfg folder and run by `autoexec.cfg`, where speech goes, does the DJ have its tools), the reason whenever the DJ can't play, add or find a song, and errors and crashes that used to vanish without a word. Still never what people say in chat, and never a song's name
+- Fixed: when the game started its log file again while TF2Speech was running, nothing was spoken until a restart
+- When the Game Log File isn't there, Start TTS says so instead of only "TTS started"
+- A Game Log File path pasted with quotes around it ("Copy as path") now works
+
+---
+
 ## What's new in v1.2.0
 
 - **Retro voices** (Voices tab): SAM, the 1982 Commodore 64 / Atari / Apple II voice, is built in with its six original presets (`[SAM] SAM`, `Elf`, `Little Robot`, `Stuffy Guy`, `Little Old Lady`, `Extra-Terrestrial`), and eSpeak NG robot voices (`[eSpeak] Standard`, `Klatt 3`, `Klatt 4`, `Klatt 6`) are one free 13 MB download - see [Retro voices](#retro-voices-sam-and-espeak-ng)

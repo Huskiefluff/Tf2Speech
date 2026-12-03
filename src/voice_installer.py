@@ -384,10 +384,15 @@ class PiperVoices:
                 if key in self.procs:
                     self.procs[key][2] = time.time()
                 if reader.is_alive():  # stopped, or Piper hung: it can't take another line now
+                    if not (should_stop and should_stop()):
+                        logger.warning(f"Piper voice {key} gave no answer in time for a line of {len(text)} "
+                                       f"characters - closing it")
                     self._kill(key)
                     return False
                 if result.get('line') and os.path.exists(wav_path):
                     return True
+                logger.warning(f"Piper voice {key} made no sound file for a line of {len(text)} characters "
+                               f"(try {attempt} of 2; Piper {'has exited with code ' + str(proc.poll()) if proc.poll() is not None else 'is still running'})")
                 self._kill(key)
         return False
 
@@ -511,8 +516,15 @@ class EspeakVoices:
         deadline = time.time() + timeout
         while proc.poll() is None:
             if (should_stop and should_stop()) or time.time() > deadline:
+                if time.time() > deadline:
+                    logger.warning(f"eSpeak voice {name} took more than {timeout} s for a line of {len(text)} "
+                                   f"characters - stopped")
                 proc.kill()
                 proc.wait(timeout=3)
                 return False
             time.sleep(0.02)
-        return proc.returncode == 0 and os.path.exists(wav_path) and os.path.getsize(wav_path) > 44
+        made = os.path.exists(wav_path) and os.path.getsize(wav_path) > 44
+        if proc.returncode != 0 or not made:
+            logger.warning(f"eSpeak voice {name} failed on a line of {len(text)} characters (exit code "
+                           f"{proc.returncode}, sound file {'made' if made else 'not made'})")
+        return proc.returncode == 0 and made

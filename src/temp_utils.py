@@ -83,25 +83,73 @@ def release_temp_file(path):
     logger.warning(f"Could not delete temp file yet (will retry at exit): {path}")
     return False
 
+def _process_alive(pid):
+    """True if a process with this id exists (Windows)"""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.OpenProcess.restype = ctypes.c_void_p
+        handle = k.OpenProcess(0x1000, False, int(pid))            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.GetLastError() == 5                      # access denied: it exists, it just isn't ours
+        code = ctypes.c_ulong(0)
+        ok = k.GetExitCodeProcess(ctypes.c_void_p(handle), ctypes.byref(code))
+        k.CloseHandle(ctypes.c_void_p(handle))
+        return bool(ok) and code.value == 259                      # STILL_ACTIVE
+    except Exception:
+        return True                                                # can't tell: assume it is, and leave the folder
+
+
+def bundle_dir_in_use(folder):
+    """True while a running copy of the program still lives in this unpack folder.
+
+    Renaming the folder is NOT a test: Windows lets a folder be renamed while DLLs inside it are loaded. That is
+    how starting a second copy once emptied the folder of a copy that was running (2026-12-01: its chimera.exe,
+    DECtalk and SAM helpers vanished mid-session). Two checks that do hold: the folder's name carries the process
+    id of the copy that made it (_MEI<pid><digit>), and a loaded DLL cannot be opened for writing."""
+    folder = Path(folder)
+    digits = folder.name[4:]
+    if digits.isdigit() and len(digits) > 1 and _process_alive(int(digits[:-1])):
+        return True
+    probes = (list(folder.glob('python3*.dll')) + list(folder.glob('VCRUNTIME*.dll')) + list(folder.glob('*.pyd'))[:4]
+              + list(folder.glob('*.dll'))[:4])
+    for probe in probes:
+        try:
+            with open(probe, 'r+b'):
+                pass
+        except PermissionError:
+            return True
+        except OSError:
+            continue
+    return False
+
+
 def cleanup_orphaned_bundle_dirs():
     """
-    The packaged exe unpacks itself into %TEMP%\\_MEIxxxxxx each run and deletes it on a clean exit, but a
-    crash, a force-close or shutting the PC down with the TTS open leaves the folder behind. Remove the ones
-    left by earlier runs of THIS app (they contain dectalk\\vs6). A folder still in use by another running copy
-    can't be renamed, so it's skipped - nothing in use gets half-deleted.
+    The packaged exe unpacks itself into its _MEIxxxxxx folder (in %TEMP%) each run and deletes it on a clean exit,
+    but a crash, a force-close or shutting the PC down with the TTS open leaves the folder behind. Remove the ones
+    left by earlier runs of THIS app (they contain dectalk/vs6, or are an "_old" folder an earlier clean-up
+    left). A folder another running copy still lives in is left alone - see bundle_dir_in_use().
     """
     if not (getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS')):
         return 0
-    current = Path(sys._MEIPASS).resolve()
+    return cleanup_bundle_dirs_in(Path(sys._MEIPASS).resolve().parent, Path(sys._MEIPASS).resolve())
+
+
+def cleanup_bundle_dirs_in(parent, current=None):
     removed = 0
-    for folder in current.parent.glob('_MEI*'):
+    for folder in Path(parent).glob('_MEI*'):
         try:
-            if not folder.is_dir() or folder.resolve() == current:
+            if not folder.is_dir() or (current is not None and folder.resolve() == current):
                 continue
-            if not (folder / 'dectalk' / 'vs6').is_dir():
+            ours = (folder / 'dectalk' / 'vs6').is_dir() or folder.name.endswith('_old')
+            if not ours:
                 continue  # another program's folder
-            doomed = folder.with_name(folder.name + '_old')
-            os.rename(folder, doomed)  # fails while a running copy has files open in it
+            if bundle_dir_in_use(folder):
+                continue
+            doomed = folder if folder.name.endswith('_old') else folder.with_name(folder.name + '_old')
+            if doomed != folder:
+                os.rename(folder, doomed)
         except OSError:
             continue
         shutil.rmtree(doomed, ignore_errors=True)

@@ -262,6 +262,66 @@ def spam_signature(text):
     text = re.sub(r'\s+', ' ', text.lower()).strip()
     return re.sub(r'(.)\1{2,}', r'\1\1\1', text)
 
+GAME_PROCESSES = {'tf_win64.exe': 'Team Fortress 2', 'tf.exe': 'Team Fortress 2', 'hl2.exe': 'A Source game',
+                  'fsd-win64-shipping.exe': 'Deep Rock Galactic'}
+
+
+def running_game():
+    """Name of a game that is running right now, or None. Asked once or twice a session, for the log's diagnosis
+    lines (tasklist takes a moment, so never from the GUI thread)."""
+    try:
+        import subprocess
+        out = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout.lower()
+        for exe, name in GAME_PROCESSES.items():
+            if f'"{exe}"' in out:
+                return name
+    except Exception:
+        pass
+    return None
+
+
+def fmt_age(seconds):
+    """12 s, 5 min, 3 h, 2 days - for the log"""
+    seconds = max(0, seconds)
+    if seconds < 90:
+        return f"{seconds:.0f} s"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} min"
+    if seconds < 172800:
+        return f"{seconds / 3600:.0f} h"
+    return f"{seconds / 86400:.0f} days"
+
+
+def check_game_cfg(cfg):
+    """What the game's cfg folder says about tts.cfg, as lines for the log. tts.cfg has to be there AND be run by
+    autoexec.cfg (with mastercomfig: cfg/overrides/autoexec.cfg), or the game never learns the TTS commands and
+    never writes the log - the usual cause of "I installed everything and nothing happens". Only looks."""
+    lines = []
+    names = {f.name.lower() for f in cfg.iterdir() if f.is_file()}
+    if 'tts.cfg' in names:
+        lines.append("tts.cfg is in the game's cfg folder")
+    elif 'tts.cfg.txt' in names:
+        lines.append("PROBLEM: the game's cfg folder has tts.cfg.txt - Windows added .txt; rename it to tts.cfg")
+    else:
+        lines.append("PROBLEM: tts.cfg is not in the game's cfg folder")
+    if 'autoexec.cfg.txt' in names:
+        lines.append("PROBLEM: the game's cfg folder has autoexec.cfg.txt - rename it to autoexec.cfg")
+    found = runs = False
+    for auto in (cfg / 'autoexec.cfg', cfg / 'overrides' / 'autoexec.cfg'):
+        if auto.is_file():
+            found = True
+            text = auto.read_text(encoding='utf-8', errors='ignore')
+            runs = runs or bool(re.search(r'^[^/\n]*\bexec\s+"?tts(\.cfg)?\b', text, re.I | re.M))
+    if not found:
+        lines.append("PROBLEM: there is no autoexec.cfg, so nothing runs tts.cfg when the game starts")
+    elif runs:
+        lines.append("autoexec.cfg runs tts.cfg")
+    else:
+        lines.append("PROBLEM: autoexec.cfg does not run tts.cfg - it needs the line: exec tts.cfg")
+    return lines
+
+
 class TF2LogMonitor(GameLogMonitor):
     """Monitor TF2 log file - exact replica of old system behavior"""
     
@@ -330,44 +390,98 @@ class TF2LogMonitor(GameLogMonitor):
         
     def monitor_loop(self):
         """Read new lines from the game's console log as it grows. Only whole lines are read: a line the game is
-        still writing (no line break yet) waits for the next pass, so it's never cut in two."""
+        still writing (no line break yet) waits for the next pass, so it's never cut in two.
+
+        What the file is doing goes to tts_tf2.log, because "TF2Speech says nothing" is nearly always this file:
+        it isn't there, it isn't growing (tts.cfg not loaded, or the wrong log.txt), or the game began it again."""
+        started = time.time()
+        present = bool(self.log_path and self.log_path.exists())
+        grew = chat = quiet_noted = False
+        last_error = None
         while self.running:
             try:
-                if self.log_path and self.log_path.exists():
+                exists = bool(self.log_path and self.log_path.exists())
+                if exists != present:
+                    present = exists
+                    if exists:
+                        logger.info(f"The game's log file has appeared: {self.log_path}")
+                        self.last_position = 0  # a new file: read it from its start
+                    else:
+                        logger.warning(f"The game's log file is gone: {self.log_path} - waiting for the game to "
+                                       f"write it again")
+                if exists:
                     with open(self.log_path, 'rb') as f:
+                        f.seek(0, 2)
+                        if f.tell() < self.last_position:
+                            # The game began its log again (or it was emptied). Reading on from the old place
+                            # found nothing until the new file had grown past it: silence, and no error.
+                            logger.info(f"The game's log file was started again ({f.tell():,} bytes, it was "
+                                        f"{self.last_position:,}) - reading it from its start")
+                            self.last_position = 0
                         f.seek(self.last_position)
                         data = f.read()
                     whole = data.rfind(b'\n') + 1
                     self.last_position += whole
+                    if whole and not grew:
+                        grew = True
+                        logger.info(f"The game is writing its log: first new lines read "
+                                    f"{time.time() - started:.0f} s after the TTS was started")
                     for raw in data[:whole].splitlines():
                         parsed = self.parse_line(raw.decode('utf-8', errors='ignore'))
                         if parsed:
+                            if not chat:
+                                chat = True
+                                logger.info("First chat line read from the game's log")
                             for callback in self.callbacks:
                                 try:
                                     callback(parsed)
                                 except Exception as e:
-                                    logger.error(f"Callback error: {e}")
-
+                                    logger.error(f"Callback error: {e}", exc_info=True)
+                if not grew and not quiet_noted and time.time() - started > 180:
+                    quiet_noted = True
+                    self.note_quiet_log(exists)
+                last_error = None
             except Exception as e:
-                logger.error(f"Monitor error: {e}")
-                
+                if str(e) != last_error:  # said once, not ten times a second
+                    last_error = str(e)
+                    logger.error(f"Monitor error: {e}")
+
             time.sleep(0.1)
-            
+
+    def note_quiet_log(self, exists):
+        """Three minutes after Start TTS and nothing new in the game's log. That is fine while no game runs; if
+        one does, the game isn't writing this file - the usual reason nothing is ever spoken."""
+        game = running_game()
+        if not game:
+            logger.info("Nothing new in the game's log for 3 minutes (no game seems to be running)")
+        elif exists:
+            logger.warning(f"{game} is running, but its log file hasn't grown for 3 minutes: {self.log_path}. The "
+                           f"game isn't writing it: is tts.cfg loaded (the console says so when the game starts), "
+                           f"and is this the log.txt of the game that is running?")
+        else:
+            logger.warning(f"{game} is running, but its log file still isn't there: {self.log_path}. Is tts.cfg "
+                           f"loaded (it turns the log on), and is the path in Settings right?")
+
     def start(self):
         if self.running:
             return
-            
+
         self.running = True
-        
+
         # Start from end of file
         if self.log_path and self.log_path.exists():
-            with open(self.log_path, 'r') as f:
+            with open(self.log_path, 'rb') as f:
                 f.seek(0, 2)
                 self.last_position = f.tell()
-                
+            logger.info(f"Reading the game's log: {self.log_path} ({self.last_position:,} bytes so far, last "
+                        f"written {fmt_age(time.time() - self.log_path.stat().st_mtime)} ago)")
+        else:
+            logger.warning(f"The game's log file isn't there: {self.log_path} - nothing can be read until the game "
+                           f"writes it (tts.cfg turns the log on; check the path in Settings)")
+
         self.thread = threading.Thread(target=self.monitor_loop, daemon=True)
         self.thread.start()
-        
+
     def stop(self):
         self.running = False
         if self.thread:
@@ -557,6 +671,47 @@ class TTSReplicaWASAPI:
         # Start listening to chat as soon as the window is up, unless switched off (Settings > Start-up)
         if self.config.get('auto_start_tts', True):
             self.root.after(500, self.auto_start_tts)
+        self.root.after(4000, self.start_setup_check)
+
+    def start_setup_check(self):
+        """A few seconds after the window opens: write the set-up check to the log, in the background. What it
+        needs from the window is read here, on the GUI thread."""
+        try:
+            log_path = self.log_path_var.get().strip().strip('"').strip()
+        except Exception:
+            log_path = ''
+        threading.Thread(target=self.log_setup_check, args=(log_path, self.current_game), daemon=True,
+                         name='Setup check').start()
+
+    def log_setup_check(self, log_path, game):
+        """One block in the log about how this PC is set up, for whoever reads a log sent with a bug report: the
+        things that most often explain "it doesn't speak" or "the DJ doesn't play". It only looks - nothing is
+        changed, and nothing personal is read (of the game's cfg files, only whether tts.cfg is there and run)."""
+        try:
+            import platform
+            lines = [f"TF2Speech {APP_VERSION} on {platform.platform()}", f"Game: {game}"]
+            if not log_path:
+                lines.append("Game Log File: NOT SET (Settings tab) - nothing can be read")
+            else:
+                path = Path(log_path)
+                if path.is_file():
+                    lines.append(f"Game Log File: {path} - there, {path.stat().st_size:,} bytes, last written "
+                                 f"{fmt_age(time.time() - path.stat().st_mtime)} ago")
+                else:
+                    lines.append(f"Game Log File: {path} - NOT THERE (the game writes it once tts.cfg is loaded)")
+                cfg = path.parent / 'cfg'
+                if cfg.is_dir():
+                    lines += check_game_cfg(cfg)
+            lines.append(f"A game is running now: {running_game() or 'no'}")
+            lines.append(f"Speech goes to: {self.config.get('audio_device', 'Default')}")
+            lines.append(f"Windows voices: {len(self.voices or [])} | default voice: "
+                         f"{self.config.get('default_voice') or 'the first one'} | admin username set: "
+                         f"{'yes' if self.config.get('admin_username') else 'NO (admin chat commands are off)'}")
+            if getattr(self, 'dj', None):
+                lines.append("DJ - " + self.dj.describe_tools())
+            logger.info("Setup check:\n    " + "\n    ".join(lines))
+        except Exception as e:
+            logger.warning(f"Setup check failed: {e}", exc_info=True)
 
     def auto_start_tts(self):
         """Start TTS by itself when TF2Speech opens. With no Game Log File set yet, it says what to do instead of
@@ -4336,8 +4491,10 @@ OTHER
                 
     def start_tts(self):
         """Start TTS monitoring for selected game"""
-        log_path = self.log_path_var.get()
+        # Quotes come along when the path is pasted from Explorer's "Copy as path"; with them no file is found
+        log_path = self.log_path_var.get().strip().strip('"').strip()
         if not log_path:
+            logger.warning("Start TTS: no Game Log File is set (Settings tab)")
             messagebox.showerror("Error", "Please set log file path")
             return
         
@@ -4370,7 +4527,13 @@ OTHER
         self.start_btn.config(state=tk.DISABLED)
         self.stop_btn.config(state=tk.NORMAL)
         
+        logger.info(f"TTS started for {self.current_game} - speech goes to: {self.config.get('audio_device', 'Default')}")
         self.chat_display.insert(tk.END, "TTS started with WASAPI audio\n")
+        if not Path(log_path).exists():
+            # It used to say "started" and nothing more, and then stay silent for ever
+            self.chat_display.insert(tk.END, f"The game's log file isn't there yet: {log_path}\n"
+                                             "Nothing can be read until the game writes it: start the game, check "
+                                             "that tts.cfg is loaded, and check the path in Settings.\n")
         self.chat_display.see(tk.END)
         
     def stop_tts(self):
@@ -4393,6 +4556,7 @@ OTHER
                 break
                 
         self.is_running = False
+        logger.info("TTS stopped")
         self.start_btn.config(state=tk.NORMAL)
         self.stop_btn.config(state=tk.DISABLED)
         
@@ -5947,6 +6111,14 @@ OTHER
         
     def on_closing(self):
         """Handle window closing"""
+        try:
+            # Closing takes a moment. A copy started in that time looks for a window with the normal title to
+            # bring forward (main_32bit_simple.another_copy_is_running); renamed, this one is left to finish
+            # and the new copy starts when it has gone.
+            self.root.title("TTS_GUI - closing...")
+            self.root.update_idletasks()
+        except Exception:
+            pass
         if self.is_running:
             self.stop_tts()
         if getattr(self, 'dj', None):

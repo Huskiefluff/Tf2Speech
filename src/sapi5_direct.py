@@ -666,7 +666,13 @@ class DirectOutputTTS:
                         logger.info(f"Set SAPI audio output to: {device_name}")
                         return True
             
-            logger.warning(f"Device not found: {device_name}")
+            if device_name.strip().lower() == 'default':
+                # Not a missing device: "Default" means Windows' own default output (it used to be logged as
+                # "Device not found: Default" on every start, which read like an error)
+                logger.info("Output device: Default (Windows' default output)")
+            else:
+                logger.warning(f"Output device not found: {device_name} - it is switched off, unplugged or renamed. "
+                               f"Windows has: {', '.join(o['name'] for o in self.sapi.audio_outputs) or 'none'}")
             return False
             
         except Exception as e:

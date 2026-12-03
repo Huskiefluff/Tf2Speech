@@ -1,6 +1,30 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.1
+------
+- Only one copy of TF2Speech runs at a time. Starting it again - easy to do, because the window takes a few
+  seconds to appear - now brings the window that is already open to the front. Two copies both read the chat,
+  so every line was spoken twice.
+- Fixed: starting a second copy could break the one that was already running. DECtalk and the other built-in
+  voices went silent ("DECtalk binaries not found" in the log) and the update check failed until a restart,
+  because the new copy's clean-up of old temporary folders deleted files the running copy was using.
+- Much more goes into tts_tf2.log, so a log sent with a bug report says what went wrong (still never what people
+  say in chat, and never a song's name):
+  - a "Setup check" when TF2Speech opens: whether the Game Log File is there and being written, whether tts.cfg
+    is in the game's cfg folder and autoexec.cfg runs it, where speech goes, and whether the DJ has its tools;
+  - the DJ: why a song couldn't be played, added or found, each song's start, when its sound began and how it
+    ended, and why a chat request wasn't taken;
+  - errors that used to vanish without a trace (in a button, a timer or a background task), what could be caught
+    of a crash, and a note when the last run did not close normally;
+  - Piper and eSpeak voices: why a line couldn't be spoken.
+- Fixed: when the game started its log file again while TF2Speech was running, nothing was spoken until a
+  restart.
+- When the Game Log File isn't there, Start TTS says so instead of only "TTS started", and the log says when the
+  game is running but isn't writing the file.
+- A Game Log File path pasted with quotes around it (Explorer's "Copy as path") now works.
+
+
 v1.2.0
 ------
 - Retro voices (Voices tab):

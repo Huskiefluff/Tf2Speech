@@ -126,6 +126,18 @@ def friendly_error(text):
     return text
 
 
+# Status messages that report a problem: these also go to tts_tf2.log (see DJEngine.status)
+PROBLEM = re.compile(r"fail|couldn.t|can.t|error|not found|missing|isn.t installed|stopped after|took too long|"
+                     r"no audio files|is empty|library: ", re.I)
+NOT_A_PROBLEM = ("Added ", "Approved ", "Denied ", "Loading ", "Searching ", "Looking up", "Connected to ")
+
+
+def scrub(text):
+    """yt-dlp / ffmpeg output for the log without what names the song: links and YouTube video ids"""
+    text = re.sub(r'https?://\S+', '(link)', text or '')
+    return re.sub(r'(\[[\w:+-]+\]) [\w-]{11}:', r'\1', text)
+
+
 def fmt_time(seconds):
     """1:05, 12:34, 1:02:03 - or ? when unknown"""
     if seconds is None:
@@ -610,12 +622,21 @@ class DJEngine:
                     self._command = None
                     if self.state != 'paused':
                         self.state = 'loading'
+                # The log follows each song (never its name): what it was, whether sound came, how it ended
+                self._status_logged = ''
+                began = time.time()
+                logger.info(f"DJ: starting a song ({track['source']}"
+                            f"{', a chat request' if track.get('requested_by') else ''}"
+                            f"{f', from {start:.0f} s' if start else ''}) at volume {self.get('volume')}%")
                 try:
                     outcome = self._play_track(track, start)
                 except Exception as e:
-                    logger.error(f"DJ: playback crashed: {e}")
+                    logger.error(f"DJ: playback crashed: {e}", exc_info=True)
                     self.status = f"Playback error: {e}"
                     outcome = 'error'
+                length = f" of about {track['duration']:.0f} s" if track.get('duration') else ''
+                logger.info(f"DJ: song {outcome} after {time.time() - began:.0f} s, played up to "
+                            f"{self.position:.0f} s{length}")
                 with self._lock:
                     if outcome == 'shutdown':
                         return
@@ -652,6 +673,53 @@ class DJEngine:
                         self._queue_changed()
                     self.current = None
 
+    _status = ''
+    _status_logged = ''
+
+    @property
+    def status(self):
+        """The last message for the DJ window. One that reports a problem is also written to tts_tf2.log, so a
+        log sent with a bug report says why something didn't play, download or connect - until v1.2.1 the reason
+        only ever showed in the window. The song's title, file and link are left out: the log names no songs, as
+        it holds no chat."""
+        return self._status
+
+    @status.setter
+    def status(self, text):
+        self._status = text
+        # "Added <title>" and the like carry a song's name, and a name may hold any word: never a problem report
+        if text and PROBLEM.search(text) and not text.startswith(NOT_A_PROBLEM):
+            line = self._without_song(text)
+            if line != self._status_logged:  # the same message again says nothing new
+                self._status_logged = line
+                logger.warning(f"DJ: {line}")
+
+    def _without_song(self, text, track=None):
+        track = track or self.current
+        if track:
+            for private, word in ((track.get('target'), 'its file'), (track.get('title'), 'the song')):
+                if private:
+                    text = text.replace(str(private), word)
+        return scrub(text)
+
+    def describe_tools(self):
+        """One line for the log about what the DJ needs to play anything: a missing or broken tool is the usual
+        reason a song is found but never heard. Runs yt-dlp once (a second or two), so call it off the GUI thread."""
+        ffmpeg, ytdlp = self.ffmpeg_path(), self.ytdlp_path()
+        version = ''
+        if ytdlp:
+            try:
+                out = subprocess.run([ytdlp, '--version'], capture_output=True, text=True, timeout=30,
+                                     stdin=subprocess.DEVNULL, creationflags=LOW_PRIORITY).stdout.strip()
+                version = f" (version {out.splitlines()[-1]})" if out else " (gave no version)"
+            except Exception as e:
+                version = f" (could not run it: {e})"
+        runtime = 'Deno' if shutil.which('deno') else 'Node' if shutil.which('node') else 'none found'
+        return (f"ffmpeg: {ffmpeg or 'NOT FOUND'} | yt-dlp: {(ytdlp or 'NOT FOUND') + version} | "
+                f"JavaScript runtime for YouTube: {runtime} | PyAudio: {'yes' if pyaudio else 'MISSING'} | "
+                f"output: {self.get('output_device') or 'same as the TTS'} | volume {self.get('volume')}% | "
+                f"chat requests: {self.get('requests')}")
+
     def _play_track(self, track, start):
         """Play one track from start seconds. Returns ended | skip | stop | seek | prev | shutdown | error."""
         ffmpeg = self.ffmpeg_path()
@@ -663,6 +731,7 @@ class DJEngine:
             return 'stop'
 
         self.position = start
+        loading_since = time.time()
         source = track['target']
         feeder = None  # yt-dlp fetching a YouTube song's audio for ffmpeg
         if track['source'] == 'youtube':
@@ -760,6 +829,7 @@ class DJEngine:
                 if self.state == 'loading':
                     self.state = 'playing'
                     self.status = ''
+                    logger.info(f"DJ: sound started {time.time() - loading_since:.1f} s after loading began")
                 if self._new_track:  # first sound of a new song (not after a seek)
                     self._new_track = False
                     self._announce_now_playing(track)
@@ -768,11 +838,16 @@ class DJEngine:
                 self.position = start + frames / RATE
             proc.wait(timeout=5)
             if frames == 0:
+                # Found but never heard: what the two tools said goes in the log (links and video ids taken out)
+                logger.warning(f"DJ: no sound came. ffmpeg ended with code {proc.returncode} and said: "
+                               f"{self._without_song(' | '.join(errors), track) or 'nothing'}")
                 if feeder is not None:
                     try:
                         feeder.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         pass
+                    logger.warning(f"DJ: yt-dlp ended with code {feeder.returncode} and said: "
+                                   f"{scrub(' | '.join(feeder_errors)) or 'nothing'}")
                     why = [l for l in feeder_errors if l.startswith('ERROR')]
                     if why or feeder.returncode not in (0, None):
                         reason = friendly_error(why[-1].replace('ERROR: ', '')) if why \
@@ -1099,7 +1174,9 @@ class DJEngine:
         if not self.request_allowed(is_admin):
             return False
 
-        def deny(text, reason):
+        def deny(text, reason, detail=''):
+            # In the log: who asked and why not - never what they asked for
+            logger.info(f"DJ: song request from {username} not taken: {reason}{f' ({scrub(detail)})' if detail else ''}")
             reply(text, 'denied', reason=reason)
 
         needs_ok = self.get('request_approval') and not (is_admin and self.get('approval_admins_skip'))
@@ -1108,6 +1185,8 @@ class DJEngine:
             """Queue the pick - or, with approval on, hold it in the Requests tab until the DJ decides"""
             track['requested_by'] = username
             label = f"{track['title']} ({fmt_time(track.get('duration'))}){where}"
+            logger.info(f"DJ: song request from {username} taken ({track['source']}, {fmt_time(track.get('duration'))}"
+                        f"{', waiting for the DJ to approve' if needs_ok else ''})")
             if needs_ok:
                 track['_reply'] = reply  # used when the DJ approves/denies (not saved: starts with _)
                 with self._lock:
@@ -1181,7 +1260,8 @@ class DJEngine:
                 deny(f"{username}'s request is age-restricted", "it's age restricted")
                 return
             if not info:
-                deny(f"Couldn't find a song for {username}" + (f" ({error})" if error else ""), "nothing was found")
+                deny(f"Couldn't find a song for {username}" + (f" ({error})" if error else ""), "nothing was found",
+                     detail=error)
                 return
             refused = refusal(info['duration'], info['is_live'])
             if refused:
