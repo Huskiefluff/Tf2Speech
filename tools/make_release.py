@@ -68,6 +68,10 @@ licence. Their full licence texts follow the list.
                   (source in tools/sam). It has no licence: its authors describe SAM as abandonware, as the
                   company can't be reached. If you hold rights to SAM and object, please open an issue at
                   https://github.com/Huskiefluff/Tf2Speech/issues
+  chimera.exe     CHIMERA vocal synth by Jameson Hodge, https://github.com/jamesondh/chimera-vocal-synth (MIT
+                  licence), built with Rust from its source plus TF2Speech's additions (the patch and how to
+                  build it: tools/chimera). Inside it: the CMU Pronouncing Dictionary (Carnegie Mellon
+                  University), pinyin data by mozillazg (MIT), and the Rust libraries listed further down.
   (eSpeak NG, GPL-3, isn't included: TF2Speech downloads it from https://github.com/espeak-ng/espeak-ng
    only when you click its Download button, and runs it as a separate program.)
   PyInstaller     The exe's start-up code (the "bootloader"), GPL 2.0 with an exception that allows programs
@@ -143,6 +147,12 @@ def notices(version):
     python_licence = Path(sys.base_prefix) / 'LICENSE.txt'
     texts.insert(0, (f"Python {sys.version.split()[0]} - LICENSE.txt", python_licence.read_text(encoding='utf-8').strip()))
     texts.append(("PortAudio", PORTAUDIO.strip()))
+    chimera = ROOT / 'tools' / 'chimera'
+    for title, name in (("CHIMERA vocal synth (chimera.exe) - LICENSE", 'LICENSE'),
+                        ("CMU Pronouncing Dictionary (inside chimera.exe) - licence", 'CMUDICT-LICENSE.txt'),
+                        ("Mandarin pinyin data (inside chimera.exe) - licences", 'MANDARIN-PINYIN-LICENSE.txt'),
+                        ("Rust libraries inside chimera.exe", 'RUST-LIBRARIES.txt')):
+        texts.append((title, (chimera / name).read_text(encoding='utf-8').strip()))
     head = HEADER.format(version=version, line='=' * (len(version) + 34), pyinstaller=PyInstaller.__version__,
                          python=sys.version.split()[0], pyshort='.'.join(sys.version.split('.')[:2]),
                          packages='\n'.join(rows), pyttsx3=distribution('pyttsx3').version if 'pyttsx3' in dists else '')

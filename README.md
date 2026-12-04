@@ -26,7 +26,9 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **Updates itself** *(new)* - Finds new releases on GitHub and updates with one click, keeping your settings
 - **Retro voices** *(new in v1.2.0)* - SAM, the 1982 Commodore 64 / Atari / Apple II voice, built in with its six original presets, and classic eSpeak NG robot voices as a free one-click download
 - **Classic SAPI 4 voices** *(new, optional)* - If the old SAPI 4 voices are installed on your PC (Microsoft Sam 4.0, L&H TruVoice...), they work too - including a ready-made BonziBuddy voice
-- **TextAloud voices** *(new, optional)* - If you own TextAloud 3 voices (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
+- **TextAloud voices** *(new, optional)* - If you own voices that only run inside TextAloud (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
+- **Chimera** *(new in v1.2.2)* - A simulated human voice that speaks and sings: 19 character voices plus your own, `!sing` in chat, harmony voices or a barbershop quartet singing along, and a studio window for songs
+- **Mic back on after a map change** *(new in v1.2.2)* - The game drops your mic on every map change; TF2Speech can turn it back on by itself, or run any console commands you choose (send a bot to spectator, for example)
 - **New look** *(new)* - A flat Light / Dark / Match Windows look, or the Classic look; every part resizes smoothly, tabs scroll instead of getting cut off, sharp at any Windows scaling
 
 ---
@@ -143,6 +145,7 @@ Start TF2 and open the console (`~`): it should say **TTS Config has been sucess
 
 1. In TF2, go to **Options → Voice** and make sure voice is enabled. (There's no microphone setting there - TF2 uses the Windows default recording device from Step 2.)
 2. Press **Numpad Enter** to turn your mic on. It stays on until you press it again, and it has to be on for people to hear the TTS.
+3. The game switches the mic off again on every map change. TF2Speech can turn it back on for you: see [After a map change](#after-a-map-change).
 
 ### Step 7: Test it
 
@@ -185,8 +188,15 @@ Start TF2 and open the console (`~`): it should say **TTS Config has been sucess
 **Set Your Permanent Voice:**
 ```
 !tts /vt 5
+!tts /vt david
 ```
-(Your voice preference is saved for future messages)
+(A voice number, or the name of a custom trigger. Your voice preference is saved for future messages)
+
+**Sing (when switched on in the Chimera window):**
+```
+!sing gg everyone, nice game
+!sing jingle: we are in the beam
+```
 
 The `!tts` prefix can be changed per game in the Settings tab.
 
@@ -255,6 +265,23 @@ Each game keeps its own admins, block list and TTS command.
 
 ---
 
+### After a map change
+
+The game switches your microphone off on every map change. TF2Speech can run console commands in the game a few seconds after each map change, so the mic comes back by itself - and a bot that should sit in spectator can be sent there too.
+
+Set it up once, in **Settings → After a map change**:
+
+1. Press **Set up the game...**. After asking, TF2Speech writes `tf2speech_console.cfg` into the game's `cfg` folder and adds the line `exec tf2speech_console` to `autoexec.cfg` (a copy of your `autoexec.cfg` is kept). This switches on the game's own remote console with a random password.
+2. In Steam, right-click the game → **Properties** → **Launch Options**, and add `-usercon`. Restart the game.
+3. Press **Test**: it should say the game answered.
+4. Tick **Run in the game** and type the commands. The default `voicetoggleon` (from `tts.cfg`) turns the mic on. For a bot: `jointeam spectate; voicetoggleon`. The number is how many seconds to wait after the map has loaded.
+
+After each map change TF2Speech's window says what it ran, or why it could not reach the game.
+
+Only programs that know the password can use the remote console. It listens on your PC's network addresses, so the password is long and random, and the game bans addresses that keep guessing. To switch it all off again, delete `tf2speech_console.cfg` and the `exec tf2speech_console` line.
+
+---
+
 ## DJ
 
 Press **🎵 DJ** to open the music player. Music plays through the same output as the TTS, so the server hears it while your voice is on.
@@ -284,6 +311,28 @@ Press **🔊 Sounds** to set it up. Inspired by Sven Co-op's ChatSounds plugin.
 
 ---
 
+## Chimera
+
+[CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) (by Jameson Hodge, MIT) is a physical model of a human voice - lungs, vocal folds and a moving mouth - built into TF2Speech. Nothing is sampled or trained; every sound is simulated. It is a character voice: harder to follow than DECtalk or the Windows voices, and the slower, lower ones are the clearest.
+
+**Speaking.** 19 voices show up everywhere as `[Chimera] <name>` (Male, Female, Kid, Slow and Clear, Foreman, Big Man, Giant, Tiny, Old Timer, Gravel, Whisper, Robot, Monotone, Announcer, Radio Operator, Megaphone, Ghost, Alien, 8-bit), and the Voices tab lets you make your own. Questions rise at the end, a sentence ending in `!` or typed in capitals is said with excitement, and stretched words are held ("guuuuuys"), as DECtalk does.
+
+**Singing.** The 🎤 Chimera button opens the studio:
+
+- **Sing** - type words and pick a tune (built-in public-domain tunes, your own notes, or a melody made for the words), a singer, a band and a harmony
+- **Songs** - saved songs, to listen to or play in game
+- **Convert** - turn MusicXML sheet music and MIDI / karaoke files into songs
+- **Instruments** - CHIMERA's animal voices played as synths, and effects
+- **Chat** - let players sing: `!sing words`, or `!sing jingle: words` to pick the tune (off / admins only / everyone, with a cooldown per player)
+
+**Harmony** can be Off, Low, High, High + low, Full (high, low, bass), or a **Barbershop quartet**: tenor, lead, baritone and bass in close chords, sung with a straight tone, the last chord held.
+
+Songs play where the voices play, in turn with the speech, so `!stop`, mutes and the music ducking apply. The long-form box sings too: pick a `[Chimera]` voice and tick "Sing it".
+
+`chimera.exe` is CHIMERA's command line built with a few additions of ours; the patch and how to build it are in [tools/chimera](tools/chimera).
+
+---
+
 ## Voices
 
 The **Voices** tab gets you more voices:
@@ -308,7 +357,9 @@ SAPI 4 voices are 32-bit only, so TF2Speech uses a small 32-bit helper of its ow
 
 ### TextAloud voices (optional)
 
-Some voices sold for TextAloud 3 (for example Acapela "Will From Afar" bought from NextUp) only run inside TextAloud. If TextAloud 3 is installed, a **TextAloud** tab appears: TF2Speech asks TextAloud to say each line into a sound file and plays it like DECtalk. TextAloud runs on a separate hidden Windows desktop, so its window and any error boxes never appear over your game; if it crashes or freezes it is restarted, and the line falls back to your default voice if needed. Nothing from TextAloud is included - you need your own licensed copy. Without TextAloud this is all invisible.
+Some voices sold for TextAloud (for example Acapela "Will From Afar" bought from NextUp) only run inside TextAloud. If TextAloud 3 or 4 is installed, a **TextAloud** tab appears: TF2Speech asks TextAloud to say each line into a sound file and plays it like DECtalk. TextAloud runs on a separate hidden Windows desktop, so its window and any error boxes never appear over your game; if it crashes or freezes it is restarted, and the line falls back to your default voice if needed. Nothing from TextAloud is included - you need your own licensed copy. Without TextAloud this is all invisible.
+
+**The 31-day limit:** TextAloud lets other programs speak through it for only 31 days after it is first installed. After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working, and TF2Speech says those lines in your default voice. Reinstalling does not change that; only NextUp can unlock it. TextAloud 4 is recognised since v1.2.2, but speaking through it could not be tested yet for that reason.
 
 ---
 
@@ -386,6 +437,7 @@ DECtalk supports phoneme commands for songs and sound effects!
 - Make `Voicemeeter Out B1` (or "VoiceMeeter Output") the Windows **default recording device** - TF2 always uses that one
 - Check VoiceMeeter B1 is enabled on the VAIO strip
 - Make sure you're pressing the voice key (Numpad Enter by default)
+- After a map change the game turns your mic off: press the voice key again, or let TF2Speech do it ([After a map change](#after-a-map-change))
 
 ### DECtalk not working
 - DECtalk only works on Windows
@@ -406,6 +458,16 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.2
+
+- **Chimera: a voice that sings.** A simulated human voice built in: 19 character voices as `[Chimera] <name>` plus your own, with questions that rise and exclamations that sound excited. The 🎤 Chimera button opens a studio to sing words to a tune, with harmony voices or a barbershop quartet, a song library, and MusicXML / MIDI / karaoke conversion. Players can use `!sing words` in chat once you switch it on. See [Chimera](#chimera)
+- **Mic back on after a map change.** New in Settings: TF2Speech can run console commands in the game a few seconds after every map change - by default `voicetoggleon`, so you no longer press Numpad Enter each map. A bot can be sent to spectator the same way. Off until you set it up: see [After a map change](#after-a-map-change)
+- **The voice toggle takes names**: `/vt david` works like `/vt 5`, with the name of a custom trigger
+- **TextAloud 4 is recognised** (its tab did not appear, and after an upgrade from 3 every line for one of its voices stalled for about 12 seconds). Speaking through TextAloud 4 could not be tested yet - see the 31-day limit under [TextAloud voices](#textaloud-voices-optional)
+- With TextAloud uninstalled, its tab no longer stays behind
 
 ---
 

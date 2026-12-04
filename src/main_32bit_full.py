@@ -16,6 +16,7 @@ import tkinter as tk
 from tkinter import ttk, scrolledtext, messagebox
 import ui_theme  # Windows 11 look, dark mode, scaling, scrolling tabs
 from text_normalize import speakable, spell_abbreviations  # emoji/smileys said by name; Piper abbreviations
+import game_console  # console commands run in the game after a map change
 from pathlib import Path
 import threading
 import queue
@@ -125,6 +126,22 @@ except Exception as e:
 
 
 try:
+    import chimera_voice  # CHIMERA (Jameson Hodge's simulated human voice, MIT) via chimera.exe
+    from chimera_voice import PREFIX as CHIMERA_PREFIX
+    CHIMERA_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"Chimera voices not available: {e}")
+    CHIMERA_AVAILABLE = False
+    CHIMERA_PREFIX = "[Chimera] "
+try:
+    from chimera_studio import ChimeraStudio, ChimeraWindow  # the 🎤 Chimera window: sing, convert, instruments
+    CHIMERA_STUDIO_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"Chimera studio not available: {e}")
+    CHIMERA_STUDIO_AVAILABLE = False
+
+
+try:
     import updater  # new versions from the GitHub releases (Settings > Updates)
     from version import APP_VERSION
     UPDATER_AVAILABLE = True
@@ -144,11 +161,12 @@ except Exception as e:
 
 
 def is_special_voice(name):
-    """DECtalk, TextAloud, Piper, SAPI 4, SAM and eSpeak voices are played by the speech thread itself, not by the
-    Windows voice worker"""
+    """DECtalk, TextAloud, Piper, SAPI 4, SAM, eSpeak and Chimera voices are played by the speech thread itself, not
+    by the Windows voice worker"""
     return bool(name) and (name.startswith("[DECtalk] ") or name.startswith(TEXTALOUD_PREFIX)
                            or name.startswith(PIPER_PREFIX) or name.startswith(SAPI4_PREFIX)
-                           or name.startswith(SAM_PREFIX) or name.startswith(ESPEAK_PREFIX))
+                           or name.startswith(SAM_PREFIX) or name.startswith(ESPEAK_PREFIX)
+                           or name.startswith(CHIMERA_PREFIX))
 
 # Try to import DECtalk native with fallback
 try:
@@ -184,6 +202,7 @@ class GameLogMonitor:
         self.log_path = Path(log_path) if log_path else None
         self.running = False
         self.callbacks = []
+        self.line_callbacks = []  # called with every new line of the log, chat or not
         self.thread = None
         
     def add_callback(self, callback):
@@ -427,7 +446,13 @@ class TF2LogMonitor(GameLogMonitor):
                         logger.info(f"The game is writing its log: first new lines read "
                                     f"{time.time() - started:.0f} s after the TTS was started")
                     for raw in data[:whole].splitlines():
-                        parsed = self.parse_line(raw.decode('utf-8', errors='ignore'))
+                        text = raw.decode('utf-8', errors='ignore')
+                        for watch in self.line_callbacks:
+                            try:
+                                watch(text)
+                            except Exception as e:
+                                logger.error(f"Line watcher error: {e}", exc_info=True)
+                        parsed = self.parse_line(text)
                         if parsed:
                             if not chat:
                                 chat = True
@@ -567,6 +592,9 @@ class TTSReplicaWASAPI:
         
         # Voice toggle command (default /vt, configurable)
         self.voice_toggle_command = self.config.get('voice_toggle_command', '/vt')
+
+        # Console commands run in the game after every map change (Settings > After a map change)
+        self.map_commands = game_console.MapCommands(self.map_command_settings, self.map_command_report)
         
         # DECtalk voice profiles
         self.dectalk_profiles = self.config.get('dectalk_profiles', self.get_default_dectalk_profiles())
@@ -595,6 +623,10 @@ class TTSReplicaWASAPI:
         self.sam_volume = float(self.config.get('sam_volume', 1.0))
         self.espeak = voice_installer.EspeakVoices(self.voices_dir) if VOICES_AVAILABLE else None
         self.espeak_volume = float(self.config.get('espeak_volume', 1.0))
+        # Chimera voices: presets plus voices made in the Voices tab (config['chimera_voices'])
+        self.chimera = chimera_voice.ChimeraVoices(self.config.setdefault('chimera_voices', {})) \
+            if CHIMERA_AVAILABLE else None
+        self.chimera_volume = float(self.config.get('chimera_volume', 1.0))
 
         # Now initialize audio AFTER all required attributes are set
         self.init_audio()
@@ -654,6 +686,19 @@ class TTSReplicaWASAPI:
             except Exception as e:
                 logger.error(f"Soundboard failed to start: {e}")
 
+        # Chimera studio (🎤 Chimera): songs, conversion, instruments and !sing; plays in game through the DJ
+        self.chimera_studio = None
+        self.chimera_window = None
+        if CHIMERA_STUDIO_AVAILABLE:
+            try:
+                self.chimera_studio = ChimeraStudio(self.config.setdefault('chimera', {}), save_config=self.save_config,
+                                                    app_dir=self.get_config_path().parent, dj=self.dj,
+                                                    tts_device=lambda: self.config.get('audio_device', 'Default'))
+                self.chimera_studio.sing_out = self.queue_song
+                self.chimera_studio.stop_out = self.stop_song
+            except Exception as e:
+                logger.error(f"Chimera studio failed to start: {e}")
+
         # Auto-generate voice commands if empty
         if not self.voice_commands or all(not v for v in self.voice_commands.values()):
             self.auto_generate_voice_commands()
@@ -702,6 +747,7 @@ class TTSReplicaWASAPI:
                 cfg = path.parent / 'cfg'
                 if cfg.is_dir():
                     lines += check_game_cfg(cfg)
+                    lines.append(self.describe_map_commands(cfg))
             lines.append(f"A game is running now: {running_game() or 'no'}")
             lines.append(f"Speech goes to: {self.config.get('audio_device', 'Default')}")
             lines.append(f"Windows voices: {len(self.voices or [])} | default voice: "
@@ -728,6 +774,116 @@ class TTSReplicaWASAPI:
     def on_auto_start_changed(self):
         self.config['auto_start_tts'] = bool(self.auto_start_var.get())
         self.save_config()
+
+    # ------------------------------------------------------------------ after a map change
+    def map_commands_hint(self):
+        return ("Example: voicetoggleon turns the microphone back on (the game drops it on every map change). "
+                "For a bot: jointeam spectate; voicetoggleon. This needs the game's remote console: press "
+                "\"Set up the game\", add -usercon to the game's launch options in Steam, then restart the game.")
+
+    def map_command_settings(self):
+        """(on, commands, seconds to wait, port, password) as they are now - also read from other threads"""
+        c = self.config
+        try:
+            delay = float(c.get('map_commands_delay', 5))
+        except (TypeError, ValueError):
+            delay = 5.0
+        return (bool(c.get('map_commands_enabled', False)), str(c.get('map_commands', 'voicetoggleon')), delay,
+                c.get('game_console_port', 0), c.get('game_console_password', ''))
+
+    def map_command_report(self, text, problem):
+        """One line per map load, from a background thread: into the log, the chat box and the Settings row"""
+        (logger.warning if problem else logger.info)(text)
+
+        def show():
+            try:
+                self.chat_display.insert(tk.END, text + "\n")
+                self.chat_display.see(tk.END)
+                if hasattr(self, 'map_commands_status'):
+                    self.map_commands_status.config(text=text)
+            except Exception:
+                pass
+        self.run_on_gui(show)
+
+    def describe_map_commands(self, cfg):
+        """For the set-up check in the log"""
+        enabled, commands, delay, port, password = self.map_command_settings()
+        if not enabled:
+            return "After a map change: nothing is run (off)"
+        current, runs = game_console.setup_state(cfg, port, password) if port and password else (False, False)
+        return (f"After a map change: \"{commands}\" after {delay:.0f} s | the game's side is set up: "
+                f"{'yes' if current and runs else 'NO - press Set up the game (Settings)'}")
+
+    def on_map_commands_changed(self):
+        self.config['map_commands_enabled'] = bool(self.map_commands_var.get())
+        self.config['map_commands'] = self.map_commands_entry.get().strip()
+        try:
+            self.config['map_commands_delay'] = max(0, min(120, int(float(self.map_delay_var.get()))))
+        except ValueError:
+            self.config['map_commands_delay'] = 5
+        self.save_config()
+
+    def game_cfg_folder(self):
+        """The cfg folder of the game whose log is read (it is next to log.txt), or None"""
+        log_path = self.log_path_var.get().strip().strip('"').strip()
+        cfg = Path(log_path).parent / 'cfg' if log_path else None
+        return cfg if cfg and cfg.is_dir() else None
+
+    def setup_game_console(self):
+        """Write the game's side of the remote console (two config files), after asking"""
+        self.on_map_commands_changed()
+        cfg = self.game_cfg_folder()
+        if not cfg:
+            messagebox.showinfo("Set up the game", "Set the Game Log File first (it is in the game's tf folder, "
+                                                   "next to the cfg folder), press Apply, then come back here.")
+            return
+        if not messagebox.askokcancel("Set up the game", (
+                f"TF2Speech will write {game_console.CFG_NAME}.cfg into\n{cfg}\nand add the line "
+                f"\"exec {game_console.CFG_NAME}\" to autoexec.cfg (a copy of autoexec.cfg is kept).\n\n"
+                "This switches on the game's remote console with a random password, so that TF2Speech can run "
+                "console commands in the game. Other programs on this PC - and other devices on your network, if "
+                "your firewall lets them reach the game - could do the same, but only with that password.\n\n"
+                f"One thing is left for you: add {game_console.LAUNCH_OPTION} to the game's launch options "
+                "(Steam > the game > Properties > Launch Options) and restart the game.")):
+            return
+        if not self.config.get('game_console_password'):
+            self.config['game_console_password'] = game_console.new_password()
+        if not self.config.get('game_console_port'):
+            self.config['game_console_port'] = game_console.new_port()
+        self.save_config()
+        try:
+            done = game_console.write_setup(cfg, self.config['game_console_port'],
+                                            self.config['game_console_password'])
+        except OSError as e:
+            logger.error(f"Set up the game: could not write the config files: {e}")
+            messagebox.showerror("Set up the game", f"Could not write the config files:\n{e}")
+            return
+        logger.info("Set up the game: " + "; ".join(done))
+        self.map_commands_status.config(text=(
+            f"Written. Now add {game_console.LAUNCH_OPTION} to the game's launch options in Steam and restart "
+            "the game. Then press Test."))
+
+    def test_game_console(self):
+        """Ask the game to print a word back, in the background"""
+        self.on_map_commands_changed()
+        _, _, _, port, password = self.map_command_settings()
+        if not port or not password:
+            self.map_commands_status.config(text="Press \"Set up the game\" first.")
+            return
+        self.map_commands_status.config(text="Asking the game...")
+
+        def work():
+            word = "TF2Speech_" + game_console.new_password()[:6]
+            try:
+                answer = game_console.run("echo " + word, port, password)
+                text = ("The game answered: its remote console works." if word in answer else
+                        "The game took the command but printed nothing back.")
+                logger.info("Game console test: " + text)
+            except game_console.ConsoleError as e:
+                text = game_console.explain(e)
+                logger.warning(f"Game console test failed ({e.reason})")
+            self.run_on_gui(lambda: self.map_commands_status.config(text=text))
+        threading.Thread(target=work, daemon=True, name='Game console test').start()
 
     def init_audio(self):
         """Initialize WASAPI audio manager"""
@@ -996,6 +1152,17 @@ class TTSReplicaWASAPI:
         self.soundboard_window = SoundboardWindow(self.root, self.soundboard, tools=self.dj,
                                                   on_close=lambda: setattr(self, 'soundboard_window', None))
 
+    def open_chimera_window(self):
+        """🎤 Chimera button"""
+        if not self.chimera_studio:
+            messagebox.showerror("Chimera", "The Chimera studio couldn't start - see tts_tf2.log for why")
+            return
+        if self.chimera_window:
+            self.chimera_window.lift()
+            return
+        self.chimera_window = ChimeraWindow(self.root, self.chimera_studio,
+                                            on_close=lambda: setattr(self, 'chimera_window', None))
+
     def is_tts_audio_active(self):
         """For DJ ducking: is a TTS voice talking right now - or a soundboard sound, if the soundboard is set to
         lower the music? (called from the DJ thread ~20 times a second)"""
@@ -1014,6 +1181,8 @@ class TTSReplicaWASAPI:
         """DJ "now playing" through the TTS - only while the TTS is started (nothing else empties the queue)"""
         if not self.is_running:
             return
+        if isinstance(track, dict) and track.get('quiet'):
+            return                                   # a Chimera song: no "now playing" spoken over its first line
         self.message_queue.put({'text': text, 'voice': self.dj_voice(), 'username': '__announcement__'})
 
     def cleanup_leftover_temp(self):
@@ -1285,7 +1454,8 @@ class TTSReplicaWASAPI:
             'voices': ['default_voice', 'hidden_voices', 'dectalk_profiles', 'dectalk_volume', 'dectalk_enabled',
                        'random_voice_enabled', 'random_voice_exclusions', 'voice_toggle_command',
                        'textaloud_enabled', 'textaloud_volume', 'textaloud_voices', 'textaloud_idle_minutes',
-                       'piper_volume', 'sapi4_volume', 'sam_volume', 'espeak_volume'],
+                       'piper_volume', 'sapi4_volume', 'sam_volume', 'espeak_volume', 'chimera_volume',
+                       'chimera_voices'],
             'voice_commands': ['voice_commands'],
             'user_voices': ['user_voice_preferences'],
             'announcements': ['announcements', 'announcement_enabled', 'announcement_voice'],
@@ -1497,6 +1667,11 @@ class TTSReplicaWASAPI:
         if hasattr(self, 'voice_toggle_entry'):
             self.voice_toggle_entry.delete(0, tk.END)
             self.voice_toggle_entry.insert(0, self.voice_toggle_command)
+        if hasattr(self, 'map_commands_var'):
+            self.map_commands_var.set(bool(self.config.get('map_commands_enabled', False)))
+            self.map_commands_entry.delete(0, tk.END)
+            self.map_commands_entry.insert(0, self.config.get('map_commands', 'voicetoggleon'))
+            self.map_delay_var.set(str(self.config.get('map_commands_delay', 5)))
         self.dectalk_volume = float(self.config.get('dectalk_volume', 0.7))
         if hasattr(self, 'dectalk_volume_var'):
             self.dectalk_volume_var.set(self.dectalk_volume)
@@ -1692,6 +1867,9 @@ class TTSReplicaWASAPI:
         self.soundboard_btn = ttk.Button(button_frame, text="🔊 Sounds", command=self.open_soundboard_window)
         self.soundboard_btn.pack(side=tk.LEFT, padx=(0, px(4)))
 
+        self.chimera_btn = ttk.Button(button_frame, text="🎤 Chimera", command=self.open_chimera_window)
+        self.chimera_btn.pack(side=tk.LEFT, padx=(0, px(4)))
+
         self.chat_display = ui_theme.ScrolledText(left_frame, height=6, width=50)
         self.chat_display.pack(fill=tk.BOTH, expand=True)
         self.main_paned.add(left_frame, stretch='always', minsize=px(110))
@@ -1776,6 +1954,14 @@ class TTSReplicaWASAPI:
         self.longform_voice_combo.pack(side=tk.LEFT, padx=(0, px(6)))
 
         ttk.Button(longform_controls, text="Speak Long Text", command=self.speak_longform).pack(side=tk.LEFT, padx=(0, px(4)))
+        # With a [Chimera] voice picked, "Sing it" sings the text instead of speaking it (the Chimera window's tune,
+        # band and other Sing settings; the picked voice sings when a singer has its name)
+        self.longform_sing_var = tk.BooleanVar(value=bool(self.config.get('longform_sing', False)))
+        self.longform_sing_check = ttk.Checkbutton(longform_controls, text="\U0001F3A4 Sing it", variable=self.longform_sing_var,
+                                                   command=self.on_longform_sing_changed, state=tk.DISABLED)
+        self.longform_sing_check.pack(side=tk.LEFT, padx=(px(6), px(4)))
+        self.longform_voice_combo.bind('<<ComboboxSelected>>', lambda e: self.update_longform_sing_state(), add='+')
+        self.root.after(1500, self.update_longform_sing_state)
         ttk.Button(longform_controls, text="Clear", command=lambda: self.longform_text.delete("1.0", tk.END)).pack(side=tk.LEFT)
 
         # Quick Speak/Apply controls - between long-form and the tabs
@@ -2030,6 +2216,36 @@ class TTSReplicaWASAPI:
         ttk.Checkbutton(settings_frame, text="Start TTS when TF2Speech opens", variable=self.auto_start_var,
                         command=self.on_auto_start_changed).grid(row=12, column=1, columnspan=2, sticky=tk.W,
                                                                  padx=10, pady=5)
+
+        # After a map change: console commands run in the game (it drops the microphone on every map change)
+        ttk.Label(settings_frame, text="After a map change").grid(row=13, column=0, sticky=tk.NW, padx=10, pady=5)
+        map_box = ttk.Frame(settings_frame)
+        map_box.grid(row=13, column=1, columnspan=2, sticky=tk.W, padx=10, pady=5)
+        map_row = ttk.Frame(map_box)
+        map_row.pack(anchor=tk.W)
+        self.map_commands_var = tk.BooleanVar(value=bool(self.config.get('map_commands_enabled', False)))
+        ttk.Checkbutton(map_row, text="Run in the game:", variable=self.map_commands_var,
+                        command=self.on_map_commands_changed).pack(side=tk.LEFT)
+        self.map_commands_entry = ttk.Entry(map_row, width=30)
+        self.map_commands_entry.insert(0, self.config.get('map_commands', 'voicetoggleon'))
+        self.map_commands_entry.pack(side=tk.LEFT, padx=(4, 8))
+        ttk.Label(map_row, text="after").pack(side=tk.LEFT)
+        self.map_delay_var = tk.StringVar(value=str(self.config.get('map_commands_delay', 5)))
+        map_delay = ttk.Spinbox(map_row, from_=0, to=120, width=4, textvariable=self.map_delay_var,
+                                command=self.on_map_commands_changed)
+        map_delay.pack(side=tk.LEFT, padx=4)
+        for widget in (self.map_commands_entry, map_delay):
+            widget.bind('<FocusOut>', lambda e: self.on_map_commands_changed())
+            widget.bind('<Return>', lambda e: self.on_map_commands_changed())
+        ttk.Label(map_row, text="seconds").pack(side=tk.LEFT)
+        # The buttons and the hint go below: in one line the row is wider than the tab at the smallest window size
+        map_buttons = ttk.Frame(map_box)
+        map_buttons.pack(anchor=tk.W, pady=(4, 0))
+        ttk.Button(map_buttons, text="Set up the game...", command=self.setup_game_console).pack(side=tk.LEFT)
+        ttk.Button(map_buttons, text="Test", command=self.test_game_console).pack(side=tk.LEFT, padx=6)
+        self.map_commands_status = ttk.Label(map_box, style='Hint.TLabel', wraplength=self.px(540),
+                                             justify=tk.LEFT, text=self.map_commands_hint())
+        self.map_commands_status.pack(anchor=tk.W, pady=(4, 0))
 
         ttk.Button(config_frame, text="Export Config", command=self.export_config).pack(side=tk.LEFT, padx=5, pady=5)
         ttk.Button(config_frame, text="Import Config", command=self.import_config).pack(side=tk.LEFT, padx=5, pady=5)
@@ -2478,6 +2694,9 @@ class TTSReplicaWASAPI:
         self.espeak_busy = False
         self.refresh_espeak_label()
 
+        if CHIMERA_AVAILABLE:
+            self.build_chimera_voices(tab)
+
         pf = ttk.LabelFrame(tab, text="Free voices (Piper)", padding=px(8))
         pf.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
         ttk.Label(pf, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
@@ -2613,6 +2832,155 @@ class TTSReplicaWASAPI:
             finally:
                 release_temp_file(wav)
         threading.Thread(target=work, daemon=True).start()
+
+    # Chimera voices (presets + your own)
+    def build_chimera_voices(self, tab):
+        px = self.px
+        cf_ = ttk.LabelFrame(tab, text="Chimera voices (a simulated human voice)", padding=px(8))
+        cf_.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(cf_, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
+            "CHIMERA (Jameson Hodge, MIT licence) builds speech from a simulated body - lungs, vocal folds and a moving "
+            "mouth - so any size of voice, pitch, rasp or whisper is possible. It's a character voice: harder to "
+            "follow than Windows, DECtalk or Piper voices (slower, lower voices are clearest), and it has no "
+            "dictionary for chat slang, so numbers and words like 'gg' are turned into speakable words first. Built "
+            "in, nothing to download; it also sings - see the 🎤 Chimera window.")).pack(anchor='w')
+        row = ttk.Frame(cf_)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        ttk.Label(row, text="Voice:", width=8).pack(side=tk.LEFT)
+        self.chimera_test_var = tk.StringVar(value='Slow and Clear')
+        self.chimera_test_combo = ttk.Combobox(row, textvariable=self.chimera_test_var, state='readonly', width=22,
+                                               values=self.chimera.names() if self.chimera else [])
+        self.chimera_test_combo.pack(side=tk.LEFT)
+        ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(CHIMERA_PREFIX + self.chimera_test_var.get())
+                   ).pack(side=tk.LEFT, padx=px(6))
+        self.add_volume_slider(row, 'chimera_volume')
+
+        maker = ttk.LabelFrame(cf_, text="Make your own Chimera voice", padding=px(6))
+        maker.pack(fill=tk.X, pady=(px(6), 0))
+        defaults = chimera_voice.CUSTOM_DEFAULT
+        self.cv_vars = {
+            'name': tk.StringVar(value='My Voice'), 'base': tk.StringVar(value=defaults['base']),
+            'effect': tk.StringVar(value=defaults['effect']), 'size': tk.DoubleVar(value=defaults['size']),
+            'pitch': tk.DoubleVar(value=defaults['pitch']), 'speed': tk.DoubleVar(value=defaults['speed']),
+            'breathy': tk.DoubleVar(value=defaults['breathy']), 'rough': tk.DoubleVar(value=defaults['rough']),
+            'fry': tk.DoubleVar(value=defaults['fry']), 'tension': tk.DoubleVar(value=defaults['tension']),
+            'flat': tk.BooleanVar(value=False), 'whisper': tk.BooleanVar(value=False)}
+        v = self.cv_vars
+        row = ttk.Frame(maker)
+        row.pack(fill=tk.X)
+        ttk.Label(row, text="Name").pack(side=tk.LEFT)
+        ttk.Entry(row, textvariable=v['name'], width=18).pack(side=tk.LEFT, padx=(px(4), px(10)))
+        ttk.Label(row, text="Body").pack(side=tk.LEFT)
+        ttk.Combobox(row, textvariable=v['base'], values=['male', 'female', 'child'], state='readonly',
+                     width=8).pack(side=tk.LEFT, padx=(px(4), px(10)))
+        ttk.Label(row, text="Effect").pack(side=tk.LEFT)
+        import chimera_engine
+        ttk.Combobox(row, textvariable=v['effect'], values=list(chimera_engine.FX_PRESETS), state='readonly',
+                     width=11).pack(side=tk.LEFT, padx=(px(4), px(10)))
+        ttk.Checkbutton(row, text="Flat robot pitch", variable=v['flat']).pack(side=tk.LEFT, padx=(0, px(8)))
+        ttk.Checkbutton(row, text="Whisper", variable=v['whisper']).pack(side=tk.LEFT)
+
+        def slider(parent, key, label, low, high, fmt):
+            box = ttk.Frame(parent)
+            box.pack(side=tk.LEFT, padx=(0, px(10)))
+            text = ttk.Label(box, text="", width=16)
+            text.pack(anchor='w')
+            ttk.Scale(box, from_=low, to=high, variable=v[key], orient=tk.HORIZONTAL, length=px(140)).pack()
+            show = lambda *a: text.config(text=f"{label} {fmt(v[key].get())}")
+            v[key].trace_add('write', show)
+            show()
+        row = ttk.Frame(maker)
+        row.pack(fill=tk.X, pady=(px(4), 0))
+        slider(row, 'size', "Size", 0.75, 1.4, lambda x: f"{x:.2f}x")
+        slider(row, 'pitch', "Pitch", -12, 12, lambda x: f"{x:+.0f} st")
+        slider(row, 'speed', "Speed", 0.6, 1.6, lambda x: f"{x * 100:.0f}%")
+        slider(row, 'tension', "Pressed", 0.0, 1.0, lambda x: f"{x * 100:.0f}%")
+        row = ttk.Frame(maker)
+        row.pack(fill=tk.X, pady=(px(4), 0))
+        slider(row, 'breathy', "Breathy", 0.0, 1.0, lambda x: f"{x * 100:.0f}%")
+        slider(row, 'rough', "Rough", 0.0, 1.0, lambda x: f"{x * 100:.0f}%")
+        slider(row, 'fry', "Vocal fry", 0.0, 1.0, lambda x: f"{x * 100:.0f}%")
+        row = ttk.Frame(maker)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        ttk.Button(row, text="Test", command=self.test_custom_chimera).pack(side=tk.LEFT)
+        ttk.Button(row, text="Save voice", command=self.save_custom_chimera).pack(side=tk.LEFT, padx=px(6))
+        ttk.Label(row, text="  Your voices:").pack(side=tk.LEFT)
+        self.cv_load_var = tk.StringVar()
+        self.cv_load_combo = ttk.Combobox(row, textvariable=self.cv_load_var, state='readonly', width=18,
+                                          values=sorted(self.config.get('chimera_voices', {})))
+        self.cv_load_combo.pack(side=tk.LEFT, padx=px(4))
+        self.cv_load_combo.bind('<<ComboboxSelected>>', lambda e: self.load_custom_chimera())
+        ttk.Button(row, text="Delete", command=self.delete_custom_chimera).pack(side=tk.LEFT, padx=px(4))
+        self.cv_status = ttk.Label(maker, text="Saved voices appear in every voice list as [Chimera] <name>.",
+                                   style='Hint.TLabel')
+        self.cv_status.pack(anchor='w', pady=(px(4), 0))
+
+    def custom_chimera_values(self):
+        v = self.cv_vars
+        return {'base': v['base'].get(), 'size': round(v['size'].get(), 2), 'pitch': round(v['pitch'].get()),
+                'speed': round(v['speed'].get(), 2), 'breathy': round(v['breathy'].get(), 2),
+                'rough': round(v['rough'].get(), 2), 'fry': round(v['fry'].get(), 2),
+                'tension': round(v['tension'].get(), 2), 'flat': bool(v['flat'].get()),
+                'whisper': bool(v['whisper'].get()), 'effect': v['effect'].get()}
+
+    def test_custom_chimera(self):
+        if not (self.chimera and self.chimera.available()):
+            return
+        spec = chimera_voice.custom_spec(self.custom_chimera_values())
+        name = self.cv_vars['name'].get().strip() or 'my voice'
+
+        def work():
+            from temp_utils import get_temp_file, release_temp_file
+            wav = get_temp_file(suffix='.wav', prefix='tts_chimera_')
+            try:
+                if self.chimera.render(f"Hello, this is {name}. Nice shot, gg.", None, wav, spec=spec):
+                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'), self.chimera_volume)
+            except Exception as e:
+                logger.error(f"Testing a Chimera voice failed: {e}")
+            finally:
+                release_temp_file(wav)
+        threading.Thread(target=work, daemon=True).start()
+
+    def save_custom_chimera(self):
+        name = re.sub(r'[\[\]]', '', self.cv_vars['name'].get()).strip()[:30]
+        if not name:
+            self.cv_status.config(text="Give the voice a name first.")
+            return
+        if name in chimera_voice.PRESETS:
+            self.cv_status.config(text=f"\"{name}\" is a built-in voice - pick another name.")
+            return
+        self.config.setdefault('chimera_voices', {})[name] = self.custom_chimera_values()
+        self.chimera.custom = self.config['chimera_voices']
+        self.save_config()
+        self.cv_load_combo['values'] = sorted(self.config['chimera_voices'])
+        self.chimera_test_combo['values'] = self.chimera.names()
+        self.refresh_all_voice_lists()
+        self.cv_status.config(text=f"Saved - [Chimera] {name} is in the voice lists now.")
+
+    def load_custom_chimera(self):
+        name = self.cv_load_var.get()
+        saved = dict(chimera_voice.CUSTOM_DEFAULT, **self.config.get('chimera_voices', {}).get(name, {}))
+        self.cv_vars['name'].set(name)
+        for key, var in self.cv_vars.items():
+            if key != 'name' and key in saved:
+                var.set(saved[key])
+
+    def delete_custom_chimera(self):
+        name = self.cv_load_var.get()
+        voices = self.config.get('chimera_voices', {})
+        if name not in voices:
+            return
+        if not messagebox.askyesno("Delete voice", f"Delete the Chimera voice \"{name}\"? Players using it go back to "
+                                                   "the default voice."):
+            return
+        del voices[name]
+        self.chimera.custom = voices
+        self.save_config()
+        self.cv_load_var.set('')
+        self.cv_load_combo['values'] = sorted(voices)
+        self.chimera_test_combo['values'] = self.chimera.names()
+        self.refresh_all_voice_lists()
+        self.cv_status.config(text=f"Deleted {name}.")
 
     def refresh_espeak_label(self):
         if not hasattr(self, 'espeak_status'):
@@ -2878,13 +3246,16 @@ GETTING STARTED
 3. Add yourself under ADMINS on the right and press Save.
 4. Press Start TTS. From then on it starts by itself when TF2Speech opens (switch that off under
    Settings > Start-up if you'd rather press Start TTS yourself).
-In the game's console the log must be on: con_logfile log.txt (the TTS reads it; nothing is sent to the game).
+In the game's console the log must be on: con_logfile log.txt (the TTS reads it; nothing is sent to the game,
+unless you switch on Settings > After a map change: that runs console commands of your choice in the game
+after every map change - for example voicetoggleon, which turns your microphone back on).
 
 WHAT PLAYERS TYPE
   {prefix} hello there	speak "hello there" in their voice
   {prefix} /v 3 hello	say it in voice 3 this time (the numbers are on the Voice Commands tab)
   {prefix} /sam hello	any custom trigger you made on the Voice Commands tab
   {prefix} {toggle} 3 hello	make voice 3 their voice from now on (the text is optional)
+  {prefix} {toggle} sam hello	the same with a custom trigger's name
   {prefix} [:np] hello	DECtalk codes always use DECtalk for that line, even if their voice is another one
 New players get a random voice if Random Voice is on (Settings), unless you set one under USER VOICES.
 
@@ -2910,6 +3281,17 @@ SOUNDS - the Sounds button
 Put sound files in the "sounds" folder next to the TTS; the file name is the word (yee.wav -> yee).
 Depending on the mode players type the word, or the command and the word (!s yee). Adding a number
 changes the pitch (yee 150). Cooldowns and who may use them are in the Sounds window.
+
+SINGING - the Chimera button
+Sing your own words to a tune, keep songs, turn MusicXML / MIDI / karaoke files into songs, play instruments.
+  !sing words	CHIMERA sings them (off / admins / everyone - Chimera window, Chat tab)
+  !sing jingle: words	pick the tune by name (twinkle, jingle, birthday, daisy, sailor, ode, freestyle...)
+Songs play where the TTS voices play, in turn with the speech, so !stop ends a song (the Chat tab can put !sing
+songs in the DJ's queue instead; then !skipsong skips them).
+The long-form box sings too: pick a [Chimera] voice and tick "Sing it". It uses the tune, band and other settings
+of the Chimera window's Sing tab; the voice you picked sings when a singer has its name.
+Stretched words are held: a [Chimera] voice says "nooooooo" or "guuuuuys" with the stretched sound drawn out, the
+longer the more letters you type (2.5 seconds a word at most); sung, the word takes more notes.
 
 SILENT KEYS (tts.cfg in TF2's cfg folder, exec it from autoexec.cfg)
 The keys write a line into the log as if you had typed it, without anything appearing in game chat:
@@ -3336,6 +3718,27 @@ OTHER
             self.dj.request(username, message[3:], is_admin, reply)
             return
 
+        # Chimera: "!sing words" / "!sing tune: words" sings them (when !sing is on in the Chimera window's Chat tab).
+        # Blocked and muted players never get here.
+        if self.chimera_studio and self.chimera_studio.is_sing_command(message):
+            username = msg['username']
+            is_admin = username in admins
+            if self.private_mode_var.get() and not is_admin:
+                return
+            if not self.chimera_studio.sing_allowed(is_admin):
+                logger.info(f"!sing from {username} ignored (it's off for them)")
+                return
+            if not is_admin and self.check_spam(username, message):
+                logger.info(f"Spam guard: muting {username} (!sing)")
+                self.mute_user(username, announcement='SPAM MUTED')
+                return
+
+            def sing_reply(text):
+                self.run_on_gui(lambda: (self.chat_display.insert(tk.END, f"[Chimera] {text}\n"),
+                                         self.chat_display.see(tk.END)))
+            self.chimera_studio.chat_sing(username, message, is_admin, sing_reply)
+            return
+
         # Soundboard: "yee" / "yee 150" (open mode) or "!s yee" (command mode) plays right away - no queue.
         # Cooldowns and who-can-use are handled inside; a trigger is never spoken as TTS.
         if self.soundboard and self.soundboard.handle_chat(msg['username'], message, msg['username'] in admins,
@@ -3447,6 +3850,21 @@ OTHER
         # All non-admin messages require !tts to be spoken
         # (Admin commands like !stop, !block are already handled above)
             
+    def voice_toggle_target(self, word):
+        """Which voice command the word after the voice toggle means, or None if it is no voice command.
+        A number N is the voice command "v N", as always - also when that isn't configured, so the log can say
+        so. Otherwise the word is a voice command's own name ("/vt jorge" for the trigger "jorge"; "v5" for
+        "v 5"); upper and lower case don't matter."""
+        if word.isdigit():
+            if f"v {word}" in self.voice_commands or word not in self.voice_commands:
+                return f"v {word}"
+            return word
+        lowered = word.lower()
+        for name in self.voice_commands:
+            if name.lower() == lowered or name.lower().replace(' ', '') == lowered:
+                return name
+        return None
+
     def process_voice_command(self, message, username=None):
         """Process voice command with flexible pattern support"""
         import re
@@ -3456,12 +3874,14 @@ OTHER
         if message.startswith('/'):
             # First check for user voice toggle command (e.g., /vt)
             toggle_cmd = self.voice_toggle_command.lstrip('/')  # Remove leading slash for matching
-            pattern = rf'^/{re.escape(toggle_cmd)}\s+(\d+)(?:\s+(.*))?$'
+            pattern = rf'^/{re.escape(toggle_cmd)}\s+(\S+)(?:\s+(.*))?$'
             match = re.match(pattern, message)
-            if match:
+            # The voice is named by its number ("/vt 5" = the voice command "v 5") or by a voice command's
+            # own name ("/vt jorge" = the trigger "jorge"). Any other word is no toggle: handled below.
+            cmd = self.voice_toggle_target(match.group(1)) if match else None
+            if cmd:
                 voice_num = match.group(1)
                 text = match.group(2) if match.group(2) else ""
-                cmd = f"v {voice_num}"
                 
                 logger.info(f"User voice toggle command: user={username}, voice={voice_num}")
                 
@@ -3471,7 +3891,7 @@ OTHER
                     
                     # Check if voice is actually configured (not empty)
                     if not voice_name:
-                        logger.warning(f"Voice command 'v {voice_num}' has no voice mapped")
+                        logger.warning(f"Voice command '{cmd}' has no voice mapped")
                         # Still speak the text with default voice if provided
                         if text:
                             self.speak(text, username=username)
@@ -3503,7 +3923,7 @@ OTHER
                     if text:
                         self.speak_with_voice(text, voice_name, username)
                 else:
-                    logger.warning(f"Voice command 'v {voice_num}' is not configured or no username")
+                    logger.warning(f"Voice command '{cmd}' is not configured or no username")
                     # Still speak the text with default voice
                     if text:
                         self.speak(text, username=username)
@@ -3710,7 +4130,23 @@ OTHER
         # Update combo box
         self.longform_voice_combo['values'] = voice_list
         logger.info(f"Populated long-form voice combo with {len(voice_list)} voices")
+        self.update_longform_sing_state()
     
+    def longform_can_sing(self):
+        return bool(self.chimera_studio and self.chimera_studio.available()
+                    and self.longform_voice_var.get().startswith(CHIMERA_PREFIX))
+
+    def update_longform_sing_state(self):
+        """"Sing it" can only be ticked while a [Chimera] voice is picked"""
+        try:
+            self.longform_sing_check.config(state=tk.NORMAL if self.longform_can_sing() else tk.DISABLED)
+        except Exception:
+            pass
+
+    def on_longform_sing_changed(self):
+        self.config['longform_sing'] = bool(self.longform_sing_var.get())
+        self.save_config()
+
     def speak_longform(self):
         """Speak the long-form text box with the chosen voice.
         (The old "Output to TF2 Chat" option was removed: it appended say lines to log.txt, which TF2 only
@@ -3724,6 +4160,13 @@ OTHER
         selected_voice = self.longform_voice_var.get()
         if selected_voice == "Default":
             selected_voice = None
+
+        if self.longform_sing_var.get() and self.longform_can_sing():
+            sing = self.chimera_studio.sing_args(singer_from_voice=selected_voice[len(CHIMERA_PREFIX):])
+            logger.info(f"Singing long-form text ({len(text)} chars): singer {sing['singer']}, tune {sing['tune']}, "
+                        f"band {sing['band']}")
+            self.queue_song(text, sing, username="[Long-form Input]")
+            return
 
         # Speak the full text with selected voice
         logger.info(f"Speaking long-form text ({len(text)} chars) with voice: {selected_voice}")
@@ -3755,6 +4198,14 @@ OTHER
 
                 # Track who is currently speaking
                 self.currently_speaking_user = msg.get('username')
+
+                # A song (the long-form box's "Sing it", the Chimera window, !sing): CHIMERA sings it and it plays
+                # like speech - same output device, in turn, !stop / mutes / blocks, the DJ's music ducks under it
+                if msg.get('sing') is not None:
+                    self.speak_song(msg)
+                    if self.currently_speaking_user == msg.get('username'):
+                        self.currently_speaking_user = None
+                    continue
                 
                 if msg['voice']:
                     # Apply specified voice
@@ -3879,7 +4330,8 @@ OTHER
                             self.apply_default_voice()
                             self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
                     elif current_voice and (current_voice.startswith(SAM_PREFIX)
-                                            or current_voice.startswith(ESPEAK_PREFIX)):
+                                            or current_voice.startswith(ESPEAK_PREFIX)
+                                            or current_voice.startswith(CHIMERA_PREFIX)):
                         logger.info(f"Using retro voice: {current_voice}")
                         if self.speak_retro(text_to_speak, current_voice, msg.get('username')):
                             used_special_voice = True
@@ -3975,6 +4427,8 @@ OTHER
             names += self.sam.voice_names()
         if getattr(self, 'espeak', None):
             names += self.espeak.voice_names()
+        if getattr(self, 'chimera', None):
+            names += self.chimera.voice_names()
         return names
 
     def textaloud_voice_names(self):
@@ -3985,7 +4439,7 @@ OTHER
 
     def textaloud_status_text(self):
         if not (self.textaloud and textaloud_installed()):
-            return "TextAloud 3 isn't installed"
+            return "TextAloud isn't installed"
         if not self.textaloud_enabled:
             return "Off"
         voices = self.config.get('textaloud_voices', [])
@@ -3995,7 +4449,7 @@ OTHER
         """Ask TextAloud which voices it has - in the background, since starting TextAloud takes a few seconds"""
         if not (self.textaloud and textaloud_installed()):
             if from_button:
-                messagebox.showinfo("TextAloud", "TextAloud 3 isn't installed on this PC.")
+                messagebox.showinfo("TextAloud", "TextAloud isn't installed on this PC.")
             return
         if hasattr(self, 'textaloud_status_label'):
             self.textaloud_status_label.config(text="Asking TextAloud...")
@@ -4102,6 +4556,10 @@ OTHER
             return self.sam, voice_name[len(SAM_PREFIX):], self.sam_volume
         if voice_name.startswith(ESPEAK_PREFIX) and self.espeak and self.espeak.available():
             return self.espeak, voice_name[len(ESPEAK_PREFIX):], self.espeak_volume
+        if voice_name.startswith(CHIMERA_PREFIX) and self.chimera and self.chimera.available():
+            name = voice_name[len(CHIMERA_PREFIX):]
+            if name in self.chimera.names():
+                return self.chimera, name, self.chimera_volume
         return None
 
     def speak_retro(self, text, voice_name, username):
@@ -4131,6 +4589,59 @@ OTHER
             return False
         finally:
             release_temp_file(wav_path)
+
+    def speak_song(self, msg, direct=False):
+        """Sing one song message with CHIMERA and play it where the TTS voices play. msg['sing'] is either
+        {'wav': a song already rendered} or the Sing tab's settings (then msg['text'] is sung now; !stop cancels the
+        render too). direct = called outside the speech queue (the TTS isn't started)."""
+        player = getattr(self, 'dectalk_native', None)
+        studio = self.chimera_studio
+        if not (studio and studio.available() and hasattr(player, '_play_wav')):
+            return False
+        username = msg.get('username')
+        sing = msg.get('sing') or {}
+        player.stop_requested = False
+
+        def stopped():
+            return player.stop_requested or (not direct and self.currently_speaking_user != username)
+        try:
+            wav = sing.get('wav')
+            if not wav:
+                text = (msg.get('text') or '').strip()
+                if not text:
+                    return False
+                try:
+                    wav = studio.render_words(text, sing, should_stop=stopped)['wav']
+                except Exception as e:
+                    if stopped():
+                        return True                      # cut off by !stop or a mute: not a failure
+                    raise e
+                studio.clean_temp()
+            if not stopped():
+                player._play_wav(str(wav), self.config.get('audio_device', 'Default'), studio.volume())
+            return True
+        except Exception as e:
+            logger.error(f"Chimera song failed: {e}")
+            return False
+
+    def queue_song(self, text, sing, username='[Chimera]'):
+        """A song for the speech queue. While the TTS is stopped nothing empties that queue, so the song is sung and
+        played straight away instead. Returns 'queue' or 'direct'."""
+        msg = {'text': text or '', 'voice': None, 'username': username, 'sing': dict(sing or {})}
+        if self.is_running:
+            logger.info(f"Adding a song to the speech queue ({len(msg['text'])} chars) from {username}")
+            self.message_queue.put(msg)
+            return 'queue'
+        threading.Thread(target=lambda: self.speak_song(msg, direct=True), daemon=True).start()
+        return 'direct'
+
+    def stop_song(self):
+        """The Chimera window's Stop: end whatever is playing on the TTS device right now"""
+        player = getattr(self, 'dectalk_native', None)
+        if player is not None:
+            player.stop_requested = True
+            if hasattr(player, 'stop_speech'):
+                player.stop_speech()
 
     def speak_textaloud(self, text, voice_name, username):
         """Speak one message in a TextAloud voice: TextAloud writes it to a WAV, which plays like DECtalk (same
@@ -4516,6 +5027,8 @@ OTHER
         
         # Add callback and start
         self.monitors[game_key].add_callback(self.on_chat_message)
+        if game_type == 'source':
+            self.monitors[game_key].line_callbacks.append(self.map_commands.line)
         self.monitors[game_key].start()
         
         # Start speech queue processing thread
@@ -4542,6 +5055,7 @@ OTHER
         for monitor in self.monitors.values():
             monitor.stop()
         self.monitors.clear()
+        self.map_commands.stop()
             
         # Stop queue processing
         self.queue_running = False

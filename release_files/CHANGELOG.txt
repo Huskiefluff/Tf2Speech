@@ -1,6 +1,39 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.2
+------
+- New: Chimera voices. CHIMERA (by Jameson Hodge, MIT licence) is a simulated human voice - lungs, vocal folds
+  and a moving mouth; nothing is recorded or trained. 19 voices show up as [Chimera] <name> (Male, Big Man,
+  Whisper, Robot, Announcer...), and the Voices tab can make your own. Questions rise at the end, a sentence
+  ending in "!" or typed in capitals is said with excitement, and stretched words are held ("guuuuuys"). It is a
+  character voice: less clear than DECtalk or the Windows voices; the slower, lower ones are the clearest.
+- New: singing. The Chimera button opens a studio: type words and pick a tune (built-in public-domain tunes,
+  your own notes, or a melody made for the words), a singer, a band and a harmony - one to three voices singing
+  along, or a barbershop quartet. Songs can be saved, and MusicXML, MIDI and karaoke files turned into songs.
+  Players can sing in chat: "!sing words" or "!sing jingle: words" (off until you switch it on in the Chimera
+  window; admins only or everyone; with a cooldown). The long-form box sings too ("Sing it"). Songs play where
+  the voices play, in turn with the speech, so !stop and mutes work on them.
+- New: "After a map change" (Settings tab). The game switches your microphone off on every map change, so you
+  had to press Numpad Enter again each time. TF2Speech can now run console commands in the game a few seconds
+  after every map change - by default voicetoggleon, which turns the microphone back on. A bot that should sit
+  in spectator can get more, for example: jointeam spectate; voicetoggleon
+  It is off until you tick it, and it uses the game's own remote console, which needs setting up once: press
+  "Set up the game" in that row (it asks first, then writes tf2speech_console.cfg into the game's cfg folder and
+  one line into autoexec.cfg, keeping a copy), add -usercon to the game's launch options in Steam, and restart
+  the game. "Test" shows whether the game answers. The remote console is protected by a random password.
+- The voice toggle takes names: /vt jorge makes the voice of your custom trigger "jorge" that player's voice
+  from then on, just like /vt 5 does for voice command 5. Until now it only took numbers.
+- TextAloud 4 is recognised. TF2Speech only knew TextAloud 3: with TextAloud 4 its tab did not appear, and
+  after an upgrade from 3 to 4 every line for one of its voices stalled for about 12 seconds. Speaking through
+  TextAloud 4 could not be tested yet (see the next point) - if it does not work for you, please send
+  tts_tf2.log.
+- Good to know about TextAloud: it lets other programs speak through it for only 31 days after it is first
+  installed. After that it answers "Your TextAloud API Trial period has expired" - TextAloud itself keeps
+  working - and TF2Speech says those lines in your default voice. Reinstalling does not change that; only
+  NextUp, who make TextAloud, can unlock it.
+- With TextAloud uninstalled, its tab no longer stays behind.
+
 v1.2.1
 ------
 - Only one copy of TF2Speech runs at a time. Starting it again - easy to do, because the window takes a few

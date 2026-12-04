@@ -23,6 +23,20 @@ Apple II, with its six original presets:  [SAM] SAM, Elf, Little Robot, Stuffy G
 Extra-Terrestrial. Nothing to install. Voices tab -> "Retro voices" has a Test button and a volume slider.
 SAM only knows English letters and numbers; accents are dropped and other signs are skipped.
 
+Chimera (built in)
+------------------
+CHIMERA (Jameson Hodge, MIT licence) is a simulated human body - lungs, vocal folds and a moving mouth - that
+speaks and sings. 19 voices:  [Chimera] Male, Female, Kid, Slow and Clear, Foreman, Big Man, Giant, Tiny,
+Old Timer, Gravel, Whisper, Robot, Monotone, Announcer, Radio Operator, Megaphone, Ghost, Alien and 8-bit.
+Voices tab -> "Chimera voices" has a Test button, a volume slider, and "Make your own Chimera voice": pick a
+body, size, pitch, speed, how breathy, rough or pressed it is, vocal fry, a flat robot pitch or a whisper, and
+an effect (robot, radio, megaphone, telephone, 8-bit, alien, echo, hall, cave, ghost, underwater, distorted).
+Saved voices show up everywhere as [Chimera] <name>. It's a character voice - harder to follow than DECtalk,
+Windows or Piper voices (the slower, lower ones are clearest). Numbers and chat words (gg, brb, xD) are turned
+into speakable words first. Questions rise at the end, and a sentence ending in "!" or typed in
+capitals is said with excitement. It also sings - alone, with harmony voices or as a barbershop quartet: the
+Chimera button (see "Singing" in the in-app Help).
+
 Windows voices (SAPI 5)
 -----------------------
 The voices that come with Windows (Microsoft David, Zira... depending on your Windows language).
@@ -87,8 +101,15 @@ of its own (sapi4_tts.exe, built into the exe; source on GitHub, MIT). SAPI 4 co
 TextAloud voices, e.g. Acapela "Will From Afar"
 -----------------------------------------------
 Some voices sold by NextUp for TextAloud only work inside TextAloud.
-What you need: TextAloud 3 (tested with 3.0.119), registered with your own licence, plus the voice installed
-for it. A "TextAloud" tab then appears in TF2Speech, and its voices show up as  [TextAloud] <voice>.
+What you need: TextAloud 3 (tested with 3.0.119) or TextAloud 4, registered with your own licence, plus the
+voice installed for it. A "TextAloud" tab then appears in TF2Speech, and its voices show up as
+[TextAloud] <voice>.
+
+The 31-day limit: TextAloud lets other programs speak through it for only 31 days after it is first installed.
+After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working,
+and TF2Speech says those lines in your default voice (the log says why). Reinstalling does not change that;
+only NextUp, who make TextAloud, can unlock it. TextAloud 4 is recognised since v1.2.2, but speaking through
+it could not be tested yet for that reason.
 
 TF2Speech runs TextAloud on a separate, hidden Windows desktop, so its window and error boxes never pop up over
 your game. If TextAloud crashes or freezes it's restarted and the line is tried again; if it keeps failing, its

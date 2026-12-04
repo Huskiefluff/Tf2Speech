@@ -1,0 +1,509 @@
+diff --git a/crates/chimera-cli/src/main.rs b/crates/chimera-cli/src/main.rs
+index 6d647f5..558f719 100644
+--- a/crates/chimera-cli/src/main.rs
++++ b/crates/chimera-cli/src/main.rs
+@@ -19,6 +19,8 @@ usage: chimera <command> [args] [--float]
+ 
+   render speech  <out> [\"ipa / ipa\"] [male|female|child]
+   render text    <out> [\"English text.\"] [male|female|child]
++  render say     <in.json> <out>  (local: {\"text\"|\"ipa\", \"body\", \"f0\", \"rate\", \"accent\", \"source\", \"hold\"})
++  known          <word>...  (local: which words the dictionary has, as a JSON list)
+   render turkish <out> [\"Türkçe metin.\"] [male|female|child]
+   render song    [outdir] [male|female|child]
+   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
+@@ -26,6 +28,7 @@ usage: chimera <command> [args] [--float]
+                  --artic also writes the articulators at 100 Hz)
+   render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
+   render creature [creatureId] [outdir]
++  render creature-notes <creatureId> <in.json> <out>  (local: a creature played as a synth)
+   render vowels  [male|female|child] [out]
+   syllables      \"lyrics\" [en|tr]  (what the language front ends read: one JSON syllable per sung
+                  note; tr reads Latin script as Turkish)
+@@ -61,19 +64,40 @@ impl Ctx {
+     }
+ }
+ 
+-/// The body for a name (`male`, `female`, `child`).
++/// The body for a name (`male`, `female`, `child`), optionally with its anatomy adjusted after a colon:
++/// `male:scale=1.1,pharynx=1.05,fold=1.2,open=-0.03,tongue=2.3,lips=4.8` (local addition: custom voices).
+ pub fn body(name: &str) -> Result<HumanBody, String> {
+-    match name {
+-        "male" => Ok(BODY_MALE),
+-        "female" => Ok(BODY_FEMALE),
+-        "child" => Ok(BODY_CHILD),
+-        _ => Err(format!("unknown body {name:?}; have male, female, child")),
++    let (base, tweaks) = name.split_once(':').unwrap_or((name, ""));
++    let mut b = match base {
++        "male" => BODY_MALE,
++        "female" => BODY_FEMALE,
++        "child" => BODY_CHILD,
++        _ => return Err(format!("unknown body {name:?}; have male, female, child")),
++    };
++    for kv in tweaks.split(',').filter(|s| !s.is_empty()) {
++        let (k, v) = kv.split_once('=').ok_or_else(|| format!("body tweak {kv:?} is not key=value"))?;
++        let v: f64 = v.trim().parse().map_err(|_| format!("body tweak {kv:?}: not a number"))?;
++        match k.trim() {
++            "scale" => b.scale = v,
++            "pharynx" => b.pharynx = v,
++            "fold" => b.fold_length = v,
++            "open" => b.open_phase = v,
++            "tongue" => b.tongue_radius = v,
++            "lips" => b.lip_width = v,
++            other => return Err(format!("unknown body tweak {other:?}; have scale, pharynx, fold, open, tongue, lips")),
++        }
+     }
++    Ok(b)
++}
++
++/// The preset a (possibly adjusted) body name starts from: `male:scale=1.1` -> `male`.
++pub fn base_body(name: &str) -> &str {
++    name.split_once(':').map(|(b, _)| b).unwrap_or(name)
+ }
+ 
+ /// The app's body mix for a body preset (female 0..1, child 0..1), as `src/ui/body.ts` PRESETS.
+ pub fn body_mix(name: &str) -> Result<BodyMix, String> {
+-    match name {
++    match base_body(name) {
+         "male" => Ok(BodyMix::new(0.0, 0.0)),
+         "female" => Ok(BodyMix::new(1.0, 0.0)),
+         "child" => Ok(BodyMix::new(0.0, 1.0)),
+@@ -107,9 +131,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
+             match *kind {
+                 "speech" => render::speech(&ctx, rest),
+                 "text" => render::text(&ctx, rest),
++                "say" => render::say_json(&ctx, rest),
+                 "turkish" => render::turkish(&ctx, rest),
+                 "song" => render::song(&ctx, rest),
+                 "notes" => render::notes(&ctx, rest),
++                "creature-notes" => render::creature_notes(&ctx, rest),
+                 "beatbox" => render::beatbox(&ctx, rest),
+                 "creature" => render::creature(&ctx, rest),
+                 "vowels" => render::vowels(&ctx, rest),
+@@ -119,6 +145,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
+         ["compare", "csd", ..] => compare::csd(&ctx, &args[2..]),
+         ["compare", "tsp", ..] => compare::tsp::run(&ctx, &args[2..]),
+         ["diagnose", ..] => diagnose::run(&ctx, &args[1..]),
++        ["known", ..] => render::known(&args[1..]),
+         ["syllables", text] => {
+             let lang = match args.get(2).map(String::as_str) {
+                 None | Some("en") => Lang::En,
+diff --git a/crates/chimera-cli/src/render.rs b/crates/chimera-cli/src/render.rs
+index 22e9024..a05fd70 100644
+--- a/crates/chimera-cli/src/render.rs
++++ b/crates/chimera-cli/src/render.rs
+@@ -1,7 +1,7 @@
+ //! `chimera render …`: ports of `tools/render-{speech,text,song,beatbox,creature,vowels}.ts`.
+ 
+ use crate::js::{fixed, num, pad_end, pad_start};
+-use crate::{Ctx, FS, arg, body, body_mix, peak, repo_path, wav_name};
++use crate::{Ctx, FS, arg, base_body, body, body_mix, peak, wav_name};
+ use chimera::analysis::lpc::{FormantOpts, estimate_formants};
+ use chimera::anatomy::human::{ArticKey, BodyMix, N_ARTIC};
+ use chimera::analysis::pitch::{YinOpts, yin_pitch};
+@@ -15,8 +15,10 @@ use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_read
+ use chimera::phonetics::english::{EnglishG2P, Phrase};
+ use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
+ use chimera::phonetics::planner::{
+-    PhraseInput, PlanOptions, plan_phrases, plan_utterance, vowel_table,
++    PhraseInput, PlanOptions, expand, is_rising, is_vowel, plan_phrases, plan_utterance, vowel_table,
+ };
++use chimera::phonetics::inventory::{Manner, phoneme};
++use chimera::phonetics::Segment;
+ use chimera::phonetics::sing::{
+     LegatoFrom, NoteOnOptions, SongOptions, SungNote, midi_to_hz, plan_note_off, plan_note_on,
+     plan_song,
+@@ -37,10 +39,14 @@ fn render_blocks(v: &mut HumanVoice, out: &mut [f32]) {
+     }
+ }
+ 
++/// Local: the dictionaries are built into the exe, so it runs from any folder (no repo needed).
++const CMUDICT_GZ: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/cmudict.txt.gz"));
++const MANDARIN_GZ: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../public/data/mandarin.txt.gz"));
++
+ /// The CMU dictionary (`public/data/cmudict.txt.gz`) loaded into a G2P.
+ pub fn g2p() -> Result<EnglishG2P, String> {
+-    let path = repo_path("public/data/cmudict.txt.gz");
+-    let gz = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
++    let path = "cmudict.txt.gz (built in)";
++    let gz = CMUDICT_GZ;
+     let mut text = String::new();
+     flate2::read::GzDecoder::new(&gz[..])
+         .read_to_string(&mut text)
+@@ -52,8 +58,8 @@ pub fn g2p() -> Result<EnglishG2P, String> {
+ 
+ /// The Mandarin front end's lexicon (public/data/mandarin.txt.gz, from tools/build-mandarin.ts).
+ pub fn zh() -> Result<MandarinLexicon, String> {
+-    let path = repo_path("public/data/mandarin.txt.gz");
+-    let gz = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
++    let path = "mandarin.txt.gz (built in)";
++    let gz = MANDARIN_GZ;
+     let mut text = String::new();
+     flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).map_err(|e| format!("{path}: {e}"))?;
+     let mut l = MandarinLexicon::new();
+@@ -600,13 +606,27 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+     let beat = 60.0 / bpm;
+     let mut v = HumanVoice::new(FS, b, 2);
+     let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
+-    v.set_source(&SourcePatch {
++    // local addition: "pressure" / "tension" in the melody file set the voice's push and fold tension
++    let mut src = SourcePatch {
+         f0: Some(midi_to_hz(first[0])),
+         voiced: Some(true),
+-        pressure: Some(9.0),
+-        tension: Some(0.55),
++        pressure: Some(j["pressure"].as_f64().unwrap_or(9.0)),
++        tension: Some(j["tension"].as_f64().unwrap_or(0.55)),
+         ..Default::default()
+-    });
++    };
++    // local addition: "source" = the rest of the voice's colour for this render (breathiness, roughness, fry,
++    // drift, brightness, glide, vibratoRate), so a song can sing a verse softly and a chorus pressed
++    if j["source"].is_object() {
++        let extra: SourcePatch = serde_json::from_value(j["source"].clone()).map_err(|e| format!("source: {e}"))?;
++        src.merge(&extra);
++        src.f0 = Some(midi_to_hz(first[0]));
++        src.voiced = Some(true);
++    }
++    v.set_source(&src);
++    // local addition: "ring" 0..1 narrows the epilarynx - the singer's formant near 3 kHz (the app's Ring is 0.85)
++    if let Some(ring) = j["ring"].as_f64() {
++        v.set_articulation(&chimera::anatomy::human::ArticPatch::default().with(ArticKey::Epilarynx, ring), None);
++    }
+     let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
+     let mut phrase: Vec<SungNote> = Vec::new();
+     let mut start = t;
+@@ -614,7 +634,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+         if phrase.is_empty() {
+             return;
+         }
+-        let plan = plan_song(phrase, &SongOptions { body: body_name.into(), bpm, t0: start, vibrato, ..Default::default() });
++        let plan = plan_song(phrase, &SongOptions { body: base_body(body_name).into(), bpm, t0: start, vibrato, ..Default::default() });
+         v.schedule(&plan.gestures);
+         *end = js_max(*end, plan.end);
+         phrase.clear();
+@@ -982,3 +1002,272 @@ mod tests {
+         }
+     }
+ }
++
++
++/// Local addition: play a creature like a synth from a melody file.
++/// `render creature-notes <id> <in.json> <out>`: in.json = {"bpm", "t0"?, "gate"? (share of each note held, 0.9),
++/// "notes": [[midi, beats], ...] (midi <= 0 is a rest), "params"? {"key": value}} - each note sets the creature's
++/// pitch control (the one that follows the keyboard) and opens its gate for the note.
++pub fn creature_notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
++    let id = arg(a, 0, "songbird");
++    let input = a.get(1).ok_or("render creature-notes <id> <in.json> <out>")?;
++    let out_name = wav_name(arg(a, 2, "out/creature-notes"));
++    let def = creature_by_id(id).ok_or_else(|| format!("unknown creature {id}"))?;
++    let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
++    let j: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{input}: {e}"))?;
++    let bpm = j["bpm"].as_f64().ok_or("bpm missing")?;
++    let t0 = j["t0"].as_f64().unwrap_or(0.3);
++    let gate = j["gate"].as_f64().unwrap_or(0.9);
++    let glide = j["glide"].as_bool().unwrap_or(false);   // slide between notes (portamento) instead of jumping
++    // notes: [midi, beats] or [midi, beats, {param: value, "gate": share held, "glide": bool}] (settings for that note on)
++    struct CNote {
++        midi: f64,
++        beats: f64,
++        set: Vec<(usize, f64)>,
++        gate: Option<f64>,
++        glide: Option<bool>,
++    }
++    let mut raw: Vec<CNote> = Vec::new();
++    for (i, n) in j["notes"].as_array().ok_or("notes missing")?.iter().enumerate() {
++        let a = n.as_array().ok_or_else(|| format!("note {i} is not a list"))?;
++        let num = |k: usize| a.get(k).and_then(|x| x.as_f64()).ok_or_else(|| format!("note {i}: needs [midi, beats]"));
++        let mut c = CNote { midi: num(0)?, beats: num(1)?, set: Vec::new(), gate: None, glide: None };
++        if let Some(obj) = a.get(2).and_then(|x| x.as_object()) {
++            for (k, v) in obj {
++                match k.as_str() {
++                    "gate" => c.gate = v.as_f64(),
++                    "glide" => c.glide = v.as_bool(),
++                    name => {
++                        let pi = def.param_index(name).ok_or_else(|| format!("{id} has no param {name:?}"))?;
++                        c.set.push((pi, v.as_f64().ok_or_else(|| format!("note {i}: {name} is not a number"))?));
++                    }
++                }
++            }
++        }
++        raw.push(c);
++    }
++    let mut init: Vec<(usize, f64)> = Vec::new();
++    if let Some(obj) = j["params"].as_object() {
++        for (k, v) in obj {
++            let i = def.param_index(k).ok_or_else(|| format!("{id} has no param {k:?}"))?;
++            init.push((i, v.as_f64().ok_or_else(|| format!("param {k:?} is not a number"))?));
++        }
++    }
++    let mut v = CreatureVoice::new(def, FS, &init);
++    v.level = j["level"].as_f64().unwrap_or(1.0);   // output gain before the soft clipper
++    // which setting follows the notes: the creature's pitch, or another one named by "pitch_param" (the elephant's
++    // trumpet valve "lipPitch", say)
++    let pk = match j["pitch_param"].as_str() {
++        Some(name) => def.param_index(name).ok_or_else(|| format!("{id} has no param {name:?}"))?,
++        None => def.params.iter().position(|p| p.role == Some(ParamRole::Pitch)).ok_or("this creature has no pitch")?,
++    };
++    let (lo, hi) = (def.params[pk].min, def.params[pk].max);
++    let beat = 60.0 / bpm;
++    let mut out: Vec<f32> = Vec::new();
++    let render_for = |v: &mut CreatureVoice, out: &mut Vec<f32>, sec: f64| {
++        let n = js_round(sec * FS) as usize;
++        let start = out.len();
++        out.resize(start + n, 0.0);
++        for block in out[start..].chunks_mut(128) {
++            v.render(block);
++        }
++    };
++    v.set_gate(0.0);
++    render_for(&mut v, &mut out, t0);
++    for n in &raw {
++        let dur = n.beats * beat;
++        if !n.set.is_empty() {
++            v.set_params(&n.set);
++        }
++        if n.midi > 0.0 {
++            let hz = (440.0 * 2f64.powf((n.midi - 69.0) / 12.0)).clamp(lo, hi);
++            if n.glide.unwrap_or(glide) {
++                v.set_params(&[(pk, hz)]);
++            } else {
++                v.snap_param(pk, hz);
++            }
++            let g = n.gate.unwrap_or(gate).clamp(0.0, 1.0);
++            v.set_gate(1.0);
++            render_for(&mut v, &mut out, dur * g);
++            v.set_gate(0.0);
++            render_for(&mut v, &mut out, dur * (1.0 - g));
++        } else {
++            v.set_gate(0.0);
++            render_for(&mut v, &mut out, dur);
++        }
++    }
++    render_for(&mut v, &mut out, 1.0);
++    ctx.write_wav(&out_name, &out)?;
++    println!("{out_name}: {:.2} s, peak {:.3}, {} notes", out.len() as f64 / FS, peak(&out), raw.iter().filter(|n| n.midi > 0.0).count());
++    Ok(())
++}
++
++
++/// Local addition (TF2Speech), "hold": stretched chat words ("guuuuuys", "nooooo", "yesssss") are said with the
++/// stretched sound held, as DECtalk does. The caller sends the plain word in the text and, in the order the
++/// words are said, [the word, where in it the stretched letter sits (0..1), the seconds to add, "v" if the
++/// letter is a vowel or "c" if a consonant]. A word that is not found is skipped. A held word is said in its
++/// full form: "youuuuu" keeps the vowel of "you", not the weak form speech gives little words ("yuh").
++fn apply_holds(g: &EnglishG2P, phrases: &mut [Phrase], holds: &[serde_json::Value], body: BodyMix) {
++    let mut from = (0usize, 0usize);
++    for h in holds {
++        let (Some(word), Some(pos), Some(add)) = (h[0].as_str(), h[1].as_f64(), h[2].as_f64()) else { continue };
++        let consonant = h[3].as_str() == Some("c");
++        let mut found = None;
++        'search: for p in from.0..phrases.len() {
++            for w in (if p == from.0 { from.1 } else { 0 })..phrases[p].words.len() {
++                if phrases[p].words[w] == word {
++                    found = Some((p, w));
++                    break 'search;
++                }
++            }
++        }
++        let Some((p, w)) = found else { continue };
++        from = (p, w + 1);
++        hold_word(&mut phrases[p].segments, w, pos, js_min(js_max(add, 0.0), 4.0), consonant, body, &g.word(word, false));
++    }
++}
++
++/// Lengthen one sound of the `w`-th word of a phrase: the vowel (or, for a stretched consonant letter, the
++/// fricative, nasal, l or r) nearest `pos` along the word. A held diphthong holds its first vowel and glides
++/// off at the end ("guuuuys" is "gaaaaaiz", not "gaaa-eeee-z").
++fn hold_word(segs: &mut Vec<Segment>, w: usize, pos: f64, add: f64, consonant: bool, body: BodyMix, full: &[Segment]) {
++    let (mut start, mut k, mut range) = (0usize, 0usize, None);
++    for (i, s) in segs.iter().enumerate() {
++        if s.word_end == Some(true) {
++            if k == w {
++                range = Some((start, i + 1));
++                break;
++            }
++            k += 1;
++            start = i + 1;
++        }
++    }
++    let Some((a, b)) = range else { return };
++    if full.len() == b - a {
++        // the word's full form: its vowels and their stress as the dictionary has them
++        for (s, f) in segs[a..b].iter_mut().zip(full) {
++            if is_vowel(&f.ipa, body) && is_vowel(&s.ipa, body) {
++                s.ipa = f.ipa.clone();
++                s.stress = f.stress;
++            }
++        }
++    }
++    let n = (b - a) as f64;
++    let nearest = |want: &dyn Fn(&Segment) -> bool| {
++        (a..b).filter(|&i| want(&segs[i])).min_by(|&x, &y| {
++            let d = |i: usize| (((i - a) as f64 + 0.5) / n - pos).abs();
++            d(x).partial_cmp(&d(y)).unwrap_or(std::cmp::Ordering::Equal)
++        })
++    };
++    let vowel = |s: &Segment| is_vowel(&s.ipa, body);
++    let held = |s: &Segment| {
++        !is_vowel(&s.ipa, body) && phoneme(&s.ipa, body).is_some_and(|d| matches!(d.manner, Manner::Fricative | Manner::Nasal | Manner::Lateral | Manner::Approximant))
++    };
++    let target = if consonant { nearest(&held).or_else(|| nearest(&vowel)) } else { nearest(&vowel).or_else(|| nearest(&held)) };
++    let Some(i) = target else { return };
++    if !is_vowel(&segs[i].ipa, body) {
++        segs[i].dur = Some(0.09 + add);
++        return;
++    }
++    let parts = expand(&segs[i].ipa).filter(|p| p.len() == 2 && !is_rising(&segs[i].ipa));
++    if let Some(parts) = parts {
++        let whole = segs[i].clone();
++        segs[i] = Segment { ipa: parts[0].to_string(), dur: Some(0.11 + add), word_end: None, ..whole.clone() };
++        segs.insert(i + 1, Segment { ipa: parts[1].to_string(), dur: Some(0.1), stress: Some(0), glide: Some(0.1), ..whole });
++    } else {
++        segs[i].dur = Some(0.13 + add);
++    }
++}
++
++/// Local addition (TF2Speech): `known <word>...` prints a JSON list of true/false: which of the words the
++/// built-in dictionary has (a word it lacks is still said, by rule). Used to tell "cooool" (cool) from
++/// "nooooo" (no) when a stretched chat word is put back together.
++pub fn known(a: &[String]) -> Result<(), String> {
++    let mut text = String::new();
++    flate2::read::GzDecoder::new(CMUDICT_GZ).read_to_string(&mut text).map_err(|e| format!("cmudict: {e}"))?;
++    let tab = char::from(9u8);
++    let words: std::collections::HashSet<&str> = text.lines().filter_map(|l| l.split(tab).next()).collect();
++    let out: Vec<bool> = a.iter().map(|w| words.contains(w.to_lowercase().as_str())).collect();
++    println!("{}", serde_json::to_string(&out).map_err(|e| e.to_string())?);
++    Ok(())
++}
++
++/// Local addition (TF2Speech): English text or IPA said with a chosen pitch, speed and voice colour.
++/// `render say <in.json> <out>` with {"text": "English." | "ipa": "ˈhɛloʊ / ...", "body": "male[:tweaks]",
++/// "f0": Hz (the body's speaking pitch if absent), "rate": >1 faster, "accent": pitch excursion of stressed
++/// syllables (0 = flat), "rise": how high a question's last vowel climbs (x the pitch; absent = the engine's
++/// own small step of 1.35), "source": {breathiness, tension, pressure, fry, roughness, vibratoDepth, vibratoRate,
++/// drift, voiced, brightness}, "tail": seconds after the last sound (0.3), "hold": [[word, where, seconds,
++/// "v"|"c"], ...] (see `apply_holds`)}. Prints {"seconds", "peak"}.
++pub fn say_json(ctx: &Ctx, a: &[String]) -> Result<(), String> {
++    let input = a.first().ok_or("render say <in.json> <out>")?;
++    let out_name = wav_name(arg(a, 1, "out/say"));
++    let raw = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
++    let j: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("{input}: {e}"))?;
++    let body_name = j["body"].as_str().unwrap_or("male");
++    let f0 = j["f0"].as_f64().unwrap_or_else(|| text_f0(base_body(body_name)));
++    let rate = j["rate"].as_f64();
++    let accent = j["accent"].as_f64();
++    let rise = j["rise"].as_f64();
++    let tail = j["tail"].as_f64().unwrap_or(0.3);
++    let mut source: SourcePatch = if j["source"].is_object() {
++        serde_json::from_value(j["source"].clone()).map_err(|e| format!("source: {e}"))?
++    } else {
++        SourcePatch::default()
++    };
++    source.f0 = Some(f0);
++    let mix = body_mix(body_name)?;
++    let mut voice = HumanVoice::new(FS, body(body_name)?, 2);
++    voice.set_source(&source);
++    let opts = |t0: f64| PlanOptions {
++        body: mix,
++        t0,
++        f0: Some(f0),
++        rate,
++        accent,
++        question_rise: rise,
++        english_speech: true,
++        ..Default::default()
++    };
++    let end = if let Some(text) = j["text"].as_str() {
++        let g = g2p()?;
++        let mut phrases = g.to_phrases(text);
++        if let Some(holds) = j["hold"].as_array() {
++            apply_holds(&g, &mut phrases, holds, mix);
++        }
++        let inputs: Vec<PhraseInput> = phrases
++            .iter()
++            .map(|p| PhraseInput {
++                segments: p.segments.clone(),
++                intonation: Some(p.intonation),
++                pause: Some(p.pause),
++            })
++            .collect();
++        if inputs.is_empty() {
++            0.05
++        } else {
++            let plan = plan_phrases(&inputs, &opts(0.05));
++            voice.schedule(&plan.gestures);
++            plan.end
++        }
++    } else if let Some(ipa) = j["ipa"].as_str() {
++        let mut t0 = 0.05;
++        let mut end = t0;
++        for u in ipa.split('/').map(str::trim).filter(|u| !u.is_empty()) {
++            let plan = plan_utterance(&tokenize_ipa(u), &opts(t0));
++            voice.schedule(&plan.gestures);
++            end = plan.end;
++            t0 = plan.end + 0.35;
++        }
++        end
++    } else {
++        return Err("render say: the file needs \"text\" or \"ipa\"".into());
++    };
++    let total = js_round(FS * (end + tail)) as usize;
++    let mut out = vec![0f32; total];
++    render_blocks(&mut voice, &mut out);
++    ctx.write_wav(&out_name, &out)?;
++    println!("{{\"seconds\": {}, \"peak\": {}}}", fixed(total as f64 / FS, 3), fixed(peak(&out), 3));
++    Ok(())
++}
+diff --git a/crates/chimera/src/creatures/voice.rs b/crates/chimera/src/creatures/voice.rs
+index d8a64c6..6c76a04 100644
+--- a/crates/chimera/src/creatures/voice.rs
++++ b/crates/chimera/src/creatures/voice.rs
+@@ -226,6 +226,17 @@ impl CreatureVoice {
+         }
+     }
+ 
++    /// Set parameter `k` straight to `x`, skipping its smoothing: a synth's note change, no slide
++    /// (local addition for `render creature-notes`).
++    pub fn snap_param(&mut self, k: usize, x: f64) {
++        self.set_params(&[(k, x)]);
++        if let Some(d) = self.def.params.get(k)
++            && x.is_finite()
++        {
++            self.value[k] = js_min(d.max, js_max(d.min, x));
++        }
++    }
++
+     pub fn set_gate(&mut self, level: f64) {
+         self.gate_target = js_max(0.0, js_min(1.5, level));
+     }
+diff --git a/crates/chimera/src/phonetics/planner.rs b/crates/chimera/src/phonetics/planner.rs
+index be2619b..4c49945 100644
+--- a/crates/chimera/src/phonetics/planner.rs
++++ b/crates/chimera/src/phonetics/planner.rs
+@@ -228,6 +228,11 @@ pub struct PlanOptions {
+     /// pitch excursion for stressed syllables (fraction)
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub accent: Option<f64>,
++    /// Local addition (TF2Speech): how high a question's last vowel rises, as a multiple of the
++    /// baseline pitch. Unset = upstream's flat target of 1.35 on that vowel. Set, the vowel starts
++    /// just under the baseline and climbs inside itself, so the rise is heard as a rise.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub question_rise: Option<f64>,
+     /// the last segment is held open-ended (a sung note): no end-of-breath release
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub open_end: Option<bool>,
+@@ -724,6 +729,14 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+             let last = n == v_idx.len() - 1;
+             if last && o.intonation == Some(Intonation::Question) {
+                 target = f0 * 1.35;
++                if let Some(rise) = o.question_rise {
++                    target = f0 * rise;
++                    if t1 - t0 > 0.08 {
++                        gestures.push(Gesture::new(t0, t0 + 0.3 * (t1 - t0), 0.05, 0.05, 1.0, one(ControlKey::F0, f0 * decl * 0.94)).label("pitch"));
++                        gestures.push(Gesture::new(t0 + 0.3 * (t1 - t0), t1, 0.07, 0.06, 1.0, one(ControlKey::F0, target)).label("pitch"));
++                        continue;
++                    }
++                }
+             }
+             if last && o.intonation.unwrap_or(Intonation::Statement) == Intonation::Statement {
+                 if is_nuclear && t1 - t0 > 0.08 {

@@ -28,6 +28,8 @@ QUICK START
    recording device - TF2 always uses that one. Step by step: see "Setup Guide" in the full guide (link above).
 7. Test: press Numpad Enter (mic on) and type  !tts hello  in TF2 chat. The line shows up in TF2Speech's window
    and you hear it.
+   The game switches the mic off on every map change. TF2Speech can turn it back on for you: Settings >
+   After a map change ("Set up the game", then add -usercon to the game's launch options in Steam).
 
 Your settings are saved in config.json next to the exe. The DJ, soundboard and Piper voices download the free
 tools they need into this folder the first time you use them - nothing is installed in Windows.

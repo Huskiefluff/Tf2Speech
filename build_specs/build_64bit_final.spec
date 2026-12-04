@@ -35,6 +35,10 @@ datas = [
     # SAM (Software Automatic Mouth, 1982), built from tools/sam
     (str(project_root / 'src' / 'sam.exe'), '.'),
 
+    # CHIMERA (Jameson Hodge's vocal synth, MIT): chimera.exe built from tools/chimera, and its beatbox drum sounds
+    (str(project_root / 'src' / 'chimera.exe'), '.'),
+    (str(project_root / 'src' / 'chimera_beat'), 'chimera_beat'),
+
     # Create empty temp directory
     (str(project_root / 'voice_data' / 'temp'), 'temp'),
     
@@ -112,10 +116,19 @@ a = Analysis(
         'dj_player',  # DJ window (music + YouTube via ffmpeg/yt-dlp)
         'soundboard',  # chat soundboard (Sven ChatSounds style)
         'textaloud_voice',  # TextAloud voices (Will From Afar) via TextAloud's automation interface
+        'game_console',  # console commands run in the game after a map change
         'ui_theme',  # flat Light/Dark and Classic looks, scaling, scrolling tabs, smooth resizing
         'voice_installer',  # Voices tab: Windows' extra voices, free Piper voices
         'sapi4_voice',  # old SAPI 4 voices (Sam 4.0, TruVoice/BonziBuddy) via sapi4_tts.exe
         'sam_voice',  # SAM (C64 / Atari / Apple II voice) via sam.exe
+        'chimera_engine',  # CHIMERA: runs chimera.exe, sings and mixes songs, instruments, effects
+        'chimera_voice',  # [Chimera] TTS voices (presets + your own)
+        'chimera_tunes',  # public-domain tunes, fitting words onto a tune, chords
+        'chimera_convert',  # MusicXML and MIDI / karaoke -> songs
+        'chimera_studio',  # the Chimera window and !sing
+        'xml.etree.ElementTree',
+        'zipfile',
+        'zlib',
         'text_normalize',  # emoji and text smileys said by name, Piper spells abbreviations
         'updater',  # new versions from the GitHub releases
         'version',  # APP_VERSION

@@ -32,7 +32,9 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
-PROGID = "TextAloud_3.TextAloudIntf_3"
+# TextAloud 3 and 4 answer to different names. An upgrade from 3 to 4 leaves version 3's name in the registry, and
+# asking for that one starts TextAloud 4, which never answers to it - so the installed program decides (_progid)
+PROGIDS = ("TextAloud_4.TextAloudIntf_4", "TextAloud_3.TextAloudIntf_3")
 PREFIX = "[TextAloud] "
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -43,6 +45,9 @@ TAG_CHARS = re.compile(r'[{}<>\\]')
 
 # TextAloud's names for a 22 kHz mono 16-bit WAV (352.8 kbps); other values are rejected as invalid
 WAV_FORMAT = ("WAV", "352.8", "22.05", "Mono")
+# TextAloud 4.0.73 answers that call (SetOutputFileFormat) with an access violation whatever the values, so
+# version 4 gets its other call for it, SetWavFormat: sample rate, bits, mode
+WAV_FORMAT_4 = ("22.05", "16", "Mono")
 
 DESKTOP_NAME = "TTS_TextAloud"  # the invisible desktop TextAloud lives on
 DIALOG_CLASS = '#32770'     # TextAloud's crash box (and any other message box) - it never shows one when healthy
@@ -117,14 +122,103 @@ def clean_text(text):
     return re.sub(r'\s+', ' ', TAG_CHARS.sub(' ', text or '')).strip()
 
 
-def is_installed():
-    """True if TextAloud 3 is installed (its automation interface is registered)."""
+def _registered_program(progid):
+    """The program file Windows starts for an automation name: None if the name isn't registered, '' if it is
+    but the file can't be told"""
+    import winreg
     try:
-        import winreg
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, PROGID + r"\CLSID"))
-        return COM_AVAILABLE
+        clsid = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, progid + r"\CLSID")
     except OSError:
-        return False
+        return None
+    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):  # TextAloud is 32-bit, the TTS 64-bit
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "CLSID\\" + clsid + "\\LocalServer32", 0,
+                                winreg.KEY_READ | view) as key:
+                command = winreg.QueryValueEx(key, '')[0]
+        except OSError:
+            continue
+        found = re.match(r'\s*"?(.+?\.exe)', command or '', re.IGNORECASE)
+        if found:
+            return os.path.expandvars(found.group(1))
+    return ''
+
+
+def _program_version(path):
+    """First number of a program file's version (4 for TextAloud 4), None if it can't be read"""
+    try:
+        api = ctypes.WinDLL('version', use_last_error=True)
+        api.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
+        api.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+        api.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+                                       ctypes.POINTER(wintypes.UINT)]
+        size = api.GetFileVersionInfoSizeW(path, None)
+        if not size:
+            return None
+        data = ctypes.create_string_buffer(size)
+        block, length = ctypes.c_void_p(), wintypes.UINT()
+        if not (api.GetFileVersionInfoW(path, 0, size, data)
+                and api.VerQueryValueW(data, '\\', ctypes.byref(block), ctypes.byref(length)) and length.value >= 12):
+            return None
+        return ctypes.cast(block, ctypes.POINTER(wintypes.DWORD))[2] >> 16  # VS_FIXEDFILEINFO.dwFileVersionMS
+    except Exception:
+        return None
+
+
+_progid_found = (0.0, None)
+
+
+def _progid():
+    """The automation name of the TextAloud installed on this PC, None if there is none. A name counts when it
+    is registered and its program file exists (an uninstall leaves the names behind). With both names there -
+    after an upgrade or a downgrade - the program file's version says which one it answers to."""
+    global _progid_found
+    if time.time() - _progid_found[0] < 5:  # asked for every voice list and every line
+        return _progid_found[1]
+    name = None
+    try:
+        found = []
+        for progid in PROGIDS:
+            program = _registered_program(progid)
+            if program is not None and (not program or os.path.isfile(program)):
+                found.append((progid, program))
+        if found:
+            name = found[0][0]
+            if len(found) > 1 and found[0][1]:
+                start = "TextAloud_%s." % _program_version(found[0][1])
+                name = next((progid for progid, _ in found if progid.startswith(start)), name)
+    except Exception as e:
+        logger.debug(f"Could not look TextAloud up in the registry: {e}")
+    _progid_found = (time.time(), name)
+    return name
+
+
+def is_installed():
+    """True if TextAloud 3 or 4 is installed (its automation interface is registered and its program is there)."""
+    return COM_AVAILABLE and _progid() is not None
+
+
+def _set_wav_output(ta, progid):
+    """Have TextAloud write 22 kHz mono WAV files"""
+    if progid == PROGIDS[0]:
+        ta.SetWavFormat(*WAV_FORMAT_4)
+    else:
+        ta.SetOutputFileFormat(*WAV_FORMAT)
+
+
+def _ask_to_close():
+    """Ask TextAloud's own window to close, as its Exit does. TextAloud 4 needs this: it stays open after the
+    Shutdown call. Run it on the thread that talks to TextAloud - a window on the hidden desktop only takes
+    this from a thread that is on that desktop too."""
+    try:
+        import win32gui
+        for hwnd, _, cls, _ in _windows():  # finds them on either desktop, also while they are being closed
+            if cls == 'TApplication':
+                try:
+                    win32gui.PostMessage(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+                except Exception:
+                    pass  # closed meanwhile
+    except Exception as e:
+        logger.debug(f"Could not ask TextAloud to close: {e}")
 
 
 def _process_ids():
@@ -304,7 +398,7 @@ class TextAloudVoices:
             self._close_crashed(titles)
             time.sleep(0.5)
         was_running = _is_running()
-        ta = win32com.client.Dispatch(PROGID)
+        ta = win32com.client.Dispatch(_progid() or PROGIDS[-1])
         deadline = time.time() + 20
         while not ta.ServerInitialized and time.time() < deadline:
             time.sleep(0.1)
@@ -413,7 +507,7 @@ class TextAloudVoices:
 
         def job():
             ta = self._connect()
-            ta.SetOutputFileFormat(*WAV_FORMAT)
+            _set_wav_output(ta, _progid())
             ta.PlayTextToFile(text, voice, wav_path)
             # The call returns straight away; the file appears once TextAloud has written it
             deadline = time.time() + wait
@@ -455,8 +549,19 @@ class TextAloudVoices:
         self.started_by_us = False
         if not _is_running():
             return
+        def close():
+            progid = _progid() or PROGIDS[-1]
+            win32com.client.Dispatch(progid).Shutdown()
+            if progid == PROGIDS[0]:  # TextAloud 4 stays open after Shutdown
+                for _ in range(3):
+                    _ask_to_close()
+                    deadline = time.time() + 1
+                    while _is_running() and time.time() < deadline:
+                        time.sleep(0.1)
+                    if not _is_running():
+                        break
         try:
-            self._run(lambda: win32com.client.Dispatch(PROGID).Shutdown(), timeout=10)
+            self._run(close, timeout=10)
         except Exception as e:
             logger.debug(f"Could not close TextAloud normally: {e}")
         deadline = time.time() + 5

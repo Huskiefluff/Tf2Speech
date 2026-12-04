@@ -1,0 +1,33 @@
+# chimera.exe (CHIMERA vocal synth)
+
+TF2Speech's `[Chimera]` voices and the 🎤 Chimera window use **CHIMERA** by Jameson Hodge
+(https://github.com/jamesondh/chimera-vocal-synth, MIT licence - see `LICENSE` here), a physical model of a human
+voice: lungs, vocal folds and a moving vocal tract. Nothing is sampled or trained; every sound is simulated.
+
+`src/chimera.exe` is CHIMERA's command line (`crates/chimera-cli`) built from upstream commit
+`3bcba2f0276c6c182e4f14b33b661cbb425c56a1` (2026-11-30) with `local-changes.patch`:
+
+| Change | Why |
+|---|---|
+| The CMU and Mandarin dictionaries are built into the exe (`include_bytes!`) | it runs from any folder, without the source tree |
+| `render say <in.json> <out>` | speech with a chosen body, pitch (`f0`), speed (`rate`), pitch movement (`accent`, 0 = flat) and voice colour (`source`: breathiness, roughness, fry, tension, pressure, voiced, drift, brightness) - the TTS voices |
+| `render say`: `"hold": [[word, where 0..1, seconds, "v"\|"c"], ...]` | stretched chat words ("guuuuuys", "nooooo", "yesssss") are said with the stretched sound held, as DECtalk does; a held diphthong holds its first vowel and glides off at the end |
+| `render say`: `"rise"` (a number, e.g. 1.8) | a question's last vowel starts just under the voice's pitch and climbs to that multiple of it, inside the vowel (the engine alone sets a flat 1.35 on that vowel, which is barely heard as a rise). New option `question_rise` in the phrase planner; without `"rise"` the output is bit-for-bit what it was. |
+| `known <word>...` | which words the dictionary has (a JSON list): tells "cooool" (cool) from "nooooo" (no), "reallllly" (really) from "realy" |
+| Bodies with anatomy tweaks: `male:scale=1.2,pharynx=1.1,fold=1.4,open=-0.05,tongue=..,lips=..` | bigger / smaller / character voices |
+| `render notes`: `"pressure"` / `"tension"` in the melody file | sung character voices |
+| `render notes`: `"source"` (breathiness, roughness, fry, drift, brightness, vibratoRate) | a song can sing one phrase softly and the next pressed |
+| `render notes`: `"ring"` 0..1 (the epilarynx narrowed; the web app's Ring is 0.85) | the singer's formant near 3 kHz: the lead cuts through a band (+5 dB at 2.4-3.4 kHz on the male voice, less hiss) |
+| `render creature-notes <creature> <in.json> <out>` + `CreatureVoice::snap_param` | the animals (seal, songbird, alligator, elephant) played as in-tune synth instruments |
+
+## Building
+
+1. Install Rust (stable, MSVC) and the Visual Studio Build Tools.
+2. `git clone https://github.com/jamesondh/chimera-vocal-synth && cd chimera-vocal-synth`
+3. `git checkout 3bcba2f0276c6c182e4f14b33b661cbb425c56a1`
+4. `git apply ..\tools\chimera\local-changes.patch`
+5. `cargo build --release -p chimera-cli`
+6. Copy `target\release\chimera.exe` to TF2Speech's `src\`.
+
+`src/chimera_beat/` holds CHIMERA's own beatbox one-shots (kick B, snare K, hat t, open hat tss, hum m, clap Pf),
+rendered with `chimera render beatbox`; each hit lands 0.25 s into its file.
