@@ -1,6 +1,6 @@
 # TF2Speech
 
-Text-to-Speech for Team Fortress 2 using DECtalk, Windows voices and free Piper voices.
+Text-to-Speech for Team Fortress 2 voice chat: DECtalk, Windows voices, free Piper voices and CHIMERA, a simulated voice that also sings - with a DJ, a chat soundboard and admin controls.
 
 A spiritual successor to the original TF2Speech program, allowing players to communicate via text-to-speech through in-game voice chat.
 
@@ -78,6 +78,8 @@ The zip also has `VOICES.txt` (every kind of voice TF2Speech can use and what th
 3. Find the executable in `dist/`
 
 The small SAPI 4 helper `src/sapi4_tts.exe` comes ready-built. To rebuild it after changing `tools/sapi4_tts/sapi4_tts.cpp`, run `tools/sapi4_tts/build_sapi4_tts.bat` (needs the Visual Studio C++ build tools). The same goes for SAM: `src/sam.exe` is built from `tools/sam/src` by `tools/sam/build_sam.bat`.
+
+`src/chimera.exe` (the CHIMERA vocal synth) comes ready-built too; [tools/chimera](tools/chimera) has our patch and the steps to rebuild it with Rust.
 
 To make a release zip after building: `python tools/make_release.py 1.1.0` (same Python that built the exe) - it adds `tts.cfg`, the notes in `release_files/` and the licence notices, and nothing personal from `dist\`.
 
@@ -392,6 +394,8 @@ The DJ, soundboard and Piper voices need a few free tools. They are **not** incl
 
 If FFmpeg is already installed on your PC (e.g. `winget install ffmpeg`), TF2Speech uses that instead. YouTube changes break yt-dlp now and then - the **Update yt-dlp** button fixes that.
 
+**Built in** (nothing to download): DECtalk, SAM and [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) (MIT; `chimera.exe` is built from its source with our additions - see [tools/chimera](tools/chimera)). Their licences, and those of everything else inside the exe, are in `THIRD-PARTY-NOTICES.txt` in the download.
+
 ---
 
 ## DECtalk Phoneme Fun
@@ -554,6 +558,8 @@ DECtalk supports phoneme commands for songs and sound effects!
 - **Sven Co-op ChatSounds** - Inspiration for the soundboard
 - **FFmpeg** and **yt-dlp** - Downloaded on demand for the DJ and soundboard
 - **Piper** by the Rhasspy project - Free neural voices, downloaded on demand
+- **CHIMERA** by Jameson Hodge - The simulated voice that speaks and sings
+- **tf2_bot_detector** (pazer) and **TF2Spectator** (id-rotatcepS) - For showing how a program can reach the game's own remote console
 
 ---
 
@@ -564,6 +570,7 @@ DECtalk supports phoneme commands for songs and sound effects!
 - FFmpeg (LGPL), yt-dlp (Unlicense), Piper (MIT) and Piper voices are not distributed with TF2Speech; they are downloaded from their official sources on request
 - SAPI 4 (Microsoft) and SAPI 4 voices (Microsoft, Lernout & Hauspie) are not included; TF2Speech's own helper only uses voices already installed on your PC
 - TextAloud and voices bought for it are not included; TF2Speech only talks to a copy you installed and licensed yourself, through TextAloud's own automation interface
+- CHIMERA (MIT, by Jameson Hodge) is built in as `chimera.exe`, built from its source with our additions. It contains the CMU Pronouncing Dictionary and pinyin data under their own licences (see `THIRD-PARTY-NOTICES.txt`). The tunes that come with the Chimera studio are in the public domain
 - This project is not affiliated with Valve or Team Fortress 2
 
 ---
