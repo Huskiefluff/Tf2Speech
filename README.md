@@ -357,6 +357,12 @@ You need the Microsoft SAPI 4.0 runtime (`spchapi.exe`) and the voice packages (
 
 SAPI 4 voices are 32-bit only, so TF2Speech uses a small 32-bit helper of its own (`sapi4_tts.exe`, source in [tools/sapi4_tts](tools/sapi4_tts), MIT) that says each line into a sound file, which plays like DECtalk - `!stop`, mutes, the output device and the music ducking all apply. SAPI 4 codes typed in chat (like `\Pau=...\`) are read out as text, not obeyed.
 
+**Microsoft Sam's classic sounds** - these are quirks of Sam's own voice, so they need `[SAPI4] Sam` (give it a trigger such as `/sam` on the Voice Commands tab):
+```
+!tts /sam soi soi soi soi          - Robot sound
+!tts /sam dfdfdfdfdfdfdfdfe        - Helicopter
+```
+
 ### TextAloud voices (optional)
 
 Some voices sold for TextAloud (for example Acapela "Will From Afar" bought from NextUp) only run inside TextAloud. If TextAloud 3 or 4 is installed, a **TextAloud** tab appears: TF2Speech asks TextAloud to say each line into a sound file and plays it like DECtalk. TextAloud runs on a separate hidden Windows desktop, so its window and any error boxes never appear over your game; if it crashes or freezes it is restarted, and the line falls back to your default voice if needed. Nothing from TextAloud is included - you need your own licensed copy. Without TextAloud this is all invisible.
@@ -415,10 +421,9 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 **Classic sounds:**
 ```
-!tts soi soi soi soi          - Robot sound
-!tts dfdfdfdfdfdfdfdfe        - Helicopter
 !tts aeiou                    - Classic Moonbase Alpha
 ```
+(The robot `soi soi soi soi` and the helicopter `dfdfdfdfdfdfdfdfe` are Microsoft Sam's sounds, not DECtalk's - DECtalk just reads them out. See [Classic SAPI 4 voices](#classic-sapi-4-voices-optional).)
 
 **The Gaben Song:**
 ```
