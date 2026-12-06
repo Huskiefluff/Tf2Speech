@@ -1,6 +1,33 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.3 (an early version)
+-------------------------
+This is an early version: it is offered only to people who tick "Get early versions" in Settings -> Updates.
+
+- Chimera speaks more clearly. The voice was compared, sound by sound, with recordings of real speakers, and
+  checked by ear:
+  * "w" no longer sounds like "l" ("want to walk" used to be heard as "learn to lock").
+  * "l" is clearer ("clean" no longer sounds like "keen"), and so are "ch" and "j".
+  * The vowel of "store", "four" and "port" is its own vowel again ("store" used to be heard as "star").
+  * "th" survives before "d" and "t": "fourth time" used to come out close to "first time", and "north
+    door" to "nor-store".
+  * Speech has more melody: the pitch moves about twice as far over a sentence, so it sounds less flat.
+  On 400 test sentences a speech recogniser now gets 28% of the Male voice's words wrong (it was 32%) and 29%
+  of the Female's (it was 34%). Kid is still the least clear voice.
+- Chimera reads a word by its sentence: "that was close" and "close the door", "no use" and "use it", "a new
+  record" and "record this", "we're live" and "I live here" - about fifty such words.
+- Chimera knows game words (uber, medigun, minigun, engie, jarate, kritz, sandvich and more), and a word it has
+  never seen is read as a known word with an ending or as two known words joined ("headshots", "ubered",
+  "stickybomb", "demoknight"). It used to guess such words letter by letter ("heed-shots").
+- The Female Chimera voice is retuned for speaking: less airy, so "thanks for the fish" keeps its "th".
+- Singing: the built-in tunes put every word on its own note again. A line could slip by a word or two part-way
+  through a tune.
+- Updates: "Get early versions (newer, less tested)" in Settings -> Updates; "Skip this version" on the update
+  bar; and "Go back to v..." returns to the version you had before the last update.
+- Fixed: when a download failed, the update bar could stay on "Downloading...".
+- Not yet: singing does not use the new word reading.
+
 v1.2.2
 ------
 - New: Chimera voices. CHIMERA (by Jameson Hodge, MIT licence) is a simulated human voice - lungs, vocal folds

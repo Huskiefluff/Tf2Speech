@@ -706,6 +706,7 @@ class TTSReplicaWASAPI:
         # Updates: look for a newer TF2Speech on GitHub a few seconds after start (Settings > Updates)
         self.update_info = None
         self.update_bar = None
+        self.update_state = None          # 'downloading', then 'installed' (waiting for a restart)
         logger.info(f"TF2Speech v{APP_VERSION}")
         if UPDATER_AVAILABLE:
             if updater.can_update():
@@ -1672,6 +1673,9 @@ class TTSReplicaWASAPI:
             self.map_commands_entry.delete(0, tk.END)
             self.map_commands_entry.insert(0, self.config.get('map_commands', 'voicetoggleon'))
             self.map_delay_var.set(str(self.config.get('map_commands_delay', 5)))
+        if hasattr(self, 'early_versions_var'):
+            self.early_versions_var.set(bool(self.config.get('early_versions', False)))
+            self.refresh_go_back_button()
         self.dectalk_volume = float(self.config.get('dectalk_volume', 0.7))
         if hasattr(self, 'dectalk_volume_var'):
             self.dectalk_volume_var.set(self.dectalk_volume)
@@ -2199,16 +2203,29 @@ class TTSReplicaWASAPI:
         theme_combo.bind('<<ComboboxSelected>>', self.on_theme_changed)
 
         # Updates: TF2Speech asks GitHub for a newer version when it starts (or now)
-        ttk.Label(settings_frame, text="Updates").grid(row=11, column=0, sticky=tk.W, padx=10, pady=5)
-        update_row = ttk.Frame(settings_frame)
-        update_row.grid(row=11, column=1, columnspan=2, sticky=tk.W, padx=10, pady=5)
+        ttk.Label(settings_frame, text="Updates").grid(row=11, column=0, sticky=tk.NW, padx=10, pady=5)
+        update_box = ttk.Frame(settings_frame)
+        update_box.grid(row=11, column=1, columnspan=2, sticky=tk.W, padx=10, pady=5)
+        update_row = ttk.Frame(update_box)
+        update_row.pack(anchor=tk.W)
         self.check_updates_var = tk.BooleanVar(value=self.config.get('check_updates', True))
         ttk.Checkbutton(update_row, text="Check when TF2Speech starts", variable=self.check_updates_var,
                         command=self.on_check_updates_changed).pack(side=tk.LEFT)
         ttk.Button(update_row, text="Check now",
                    command=lambda: self.start_update_check(manual=True)).pack(side=tk.LEFT, padx=8)
-        self.update_status_label = ttk.Label(update_row, text=f"You have v{APP_VERSION}", style='Hint.TLabel')
+        self.update_status_label = ttk.Label(update_row, text=self.update_status_default(), style='Hint.TLabel')
         self.update_status_label.pack(side=tk.LEFT)
+        # Second line: early versions (GitHub's pre-releases), and the way back to the version from before the
+        # last update (its exe is kept next to the program as TTS_TF2_64BIT.exe.old)
+        early_row = ttk.Frame(update_box)
+        early_row.pack(anchor=tk.W, pady=(4, 0))
+        self.early_versions_var = tk.BooleanVar(value=bool(self.config.get('early_versions', False)))
+        ttk.Checkbutton(early_row, text="Get early versions (newer, less tested)", variable=self.early_versions_var,
+                        command=self.on_early_versions_changed).pack(side=tk.LEFT)
+        self.go_back_button = ttk.Button(early_row, text="Go back to the previous version",
+                                         command=self.go_back_version)
+        self.go_back_button.pack(side=tk.LEFT, padx=8)
+        self.refresh_go_back_button()
 
         # Start-up: speech is on as soon as TF2Speech opens (default), or only after pressing Start TTS
         ttk.Label(settings_frame, text="Start-up").grid(row=12, column=0, sticky=tk.W, padx=10, pady=5)
@@ -6495,18 +6512,23 @@ OTHER
         messagebox.showinfo("Settings", "Settings applied!")
         
     # ------------------------------------------------------------------ updates
-    def start_update_check(self, manual=False):
-        """Ask GitHub for a newer release in the background (at start-up if switched on, or Check now)"""
-        if not UPDATER_AVAILABLE or not (updater.can_update() or updater.TEST_URL):
+    def start_update_check(self, manual=False, honour_skip=None):
+        """Ask GitHub for a newer release in the background (at start-up if switched on, or Check now). The
+        start-up check says nothing about the version "Skip this version" was pressed on; Check now offers it."""
+        if not UPDATER_AVAILABLE or not (updater.can_update() or updater.TEST_URL or updater.TEST_LIST_URL):
             if manual:
                 self.set_update_status("Updates work in the built program (TTS_TF2_64BIT.exe)")
             return
+        if self.update_state:
+            return                       # an update is downloading or waits for a restart: nothing to look for
         if manual:
             self.set_update_status("Checking...")
+        early = bool(self.config.get('early_versions', False))
+        skip = self.config.get('skip_version') if (not manual if honour_skip is None else honour_skip) else None
 
         def work():
             try:
-                info = updater.check()
+                info = updater.check(early=early, skip=skip)
             except Exception as e:
                 logger.info(f"Update check failed: {e}")
                 if manual:
@@ -6529,6 +6551,92 @@ OTHER
         self.config['check_updates'] = bool(self.check_updates_var.get())
         self.save_config()
 
+    def update_status_default(self):
+        """The Updates line in Settings while nothing is going on"""
+        skipped = self.config.get('skip_version')
+        if UPDATER_AVAILABLE and skipped and (updater.parse_version(str(skipped)) or ()) > (
+                updater.parse_version(APP_VERSION) or ()):
+            return f"You have v{APP_VERSION} (v{skipped} skipped)"
+        return f"You have v{APP_VERSION}"
+
+    def on_early_versions_changed(self):
+        """Settings > Updates > Get early versions: saved, and looked for (or no longer offered) right away"""
+        self.config['early_versions'] = bool(self.early_versions_var.get())
+        self.save_config()
+        if self.update_state:
+            return
+        if self.update_info and self.update_info.get('prerelease') and not self.config['early_versions']:
+            self.hide_update_bar()                  # the early version on offer is no longer wanted
+            self.update_info = None
+            self.set_update_status(self.update_status_default())
+        self.start_update_check(manual=True, honour_skip=True)
+
+    def skip_update(self):
+        """The bar's "Skip this version": the start-up check no longer offers it (Check now still does); the
+        next version is offered as usual"""
+        info = self.update_info
+        if not info or self.update_state:
+            return
+        self.config['skip_version'] = info['version']
+        self.save_config()
+        self.hide_update_bar()
+        self.set_update_status(f"v{info['version']} skipped - Check now offers it again")
+        logger.info(f"Update v{info['version']} skipped")
+
+    def go_back_label(self):
+        """The Go back button's words. It names the version when the update that left the backup recorded it."""
+        there = UPDATER_AVAILABLE and updater.parse_version(str(self.config.get('previous_version') or ''))
+        here = UPDATER_AVAILABLE and updater.parse_version(APP_VERSION)
+        if not there or not here or there == here:
+            return "Go back to the previous version"
+        name = 'v' + '.'.join(map(str, there))
+        return f"Go back to {name}" if there < here else f"Return to {name}"
+
+    def refresh_go_back_button(self):
+        """Usable only while the exe from before the last update is there, and no update is on its way in"""
+        button = getattr(self, 'go_back_button', None)
+        if button is None:
+            return
+        ready = bool(UPDATER_AVAILABLE and not getattr(self, 'update_state', None) and updater.can_go_back())
+        button.configure(text=self.go_back_label(), state=tk.NORMAL if ready else tk.DISABLED)
+
+    def go_back_version(self):
+        """Settings > Updates > Go back: the exe from before the last update takes the program's place again
+        (this one is kept in its stead), and TF2Speech restarts with it"""
+        if not UPDATER_AVAILABLE or self.update_state or not updater.can_go_back():
+            self.refresh_go_back_button()
+            return
+        if not messagebox.askyesno(
+                "Updates",
+                f"{self.go_back_label()}?\n\nTF2Speech closes and starts again with the version it had before "
+                f"the last update. Your settings stay as they are.\n\nThis version (v{APP_VERSION}) is kept: the "
+                f"same button brings it back. It is not offered again when TF2Speech starts; Check now still "
+                f"finds it."):
+            return
+        folder = updater.app_dir()
+        try:
+            updater.go_back(folder)
+        except (OSError, updater.UpdateError) as e:
+            logger.error(f"Couldn't go back to the previous version: {e}")
+            self.set_update_status("Couldn't go back")
+            self.refresh_go_back_button()
+            messagebox.showerror("Updates", f"Couldn't go back to the previous version:\n{e}")
+            return
+        logger.info(f"Went back from v{APP_VERSION} to the version before it - it takes over when TF2Speech restarts")
+        self.config['skip_version'] = APP_VERSION
+        self.config['previous_version'] = APP_VERSION      # this copy is the backup now
+        self.save_config()
+        self.hide_update_bar()
+        self.update_state = 'installed'                    # the swap is done: nothing more to do until a restart
+        self.refresh_go_back_button()
+        try:
+            updater.restart(folder)
+        except OSError as e:
+            logger.error(f"Couldn't start the previous version: {e}")
+            self.set_update_status("Close TF2Speech and start it again")   # the previous version is in place
+            return
+        self.on_closing()
+
     def _update_bar(self):
         """The bar at the top of the window that offers updates - never a pop-up, so it can't pull you out of a
         game. Returns it emptied."""
@@ -6546,12 +6654,15 @@ OTHER
 
     def show_update_bar(self, info):
         self.update_info = info
-        self.set_update_status(f"v{info['version']} is available")
+        early = " as an early version" if info.get('prerelease') else ""
+        self.set_update_status(f"v{info['version']} is available{early}")
         bar = self._update_bar()
-        ttk.Label(bar, text=f"TF2Speech v{info['version']} is available (you have v{APP_VERSION}).").pack(side=tk.LEFT)
+        ttk.Label(bar, text=f"TF2Speech v{info['version']} is available{early} "
+                            f"(you have v{APP_VERSION}).").pack(side=tk.LEFT)
         ttk.Button(bar, text="Update now", style='Accent.TButton', command=self.do_update).pack(side=tk.LEFT, padx=8)
         ttk.Button(bar, text="What's new", command=lambda: self.open_release_page(info['page'])).pack(side=tk.LEFT)
         ttk.Button(bar, text="Later", command=self.hide_update_bar).pack(side=tk.LEFT, padx=8)
+        ttk.Button(bar, text="Skip this version", command=self.skip_update).pack(side=tk.LEFT)
         if os.environ.get('TTS_UPDATE_AUTO') == '1':  # automatic test of the whole update
             self.root.after(500, self.do_update)
 
@@ -6559,6 +6670,8 @@ OTHER
         """Download, check and install the new version; it takes over when TF2Speech restarts"""
         info, folder = self.update_info, updater.app_dir()
         self._update_cancel = False
+        self.update_state = 'downloading'
+        self.refresh_go_back_button()     # no going back while the exes are about to change places
         bar = self._update_bar()
         status = ttk.Label(bar, text=f"Downloading v{info['version']}...")
         status.pack(side=tk.LEFT)
@@ -6579,13 +6692,23 @@ OTHER
                 cfg_changed = updater.install(zip_path, folder)
             except Exception as e:
                 logger.error(f"Update failed: {e}")
-                self.run_on_gui(lambda: self.update_failed(info, e))
+
+                def failed(error=e):      # (the name e is gone once this except block ends)
+                    self.update_state = None
+                    self.refresh_go_back_button()
+                    self.update_failed(info, error)
+                self.run_on_gui(failed)
                 return
             logger.info(f"Update to v{info['version']} installed - takes over when TF2Speech restarts")
             self.run_on_gui(lambda: self.update_ready(info, cfg_changed))
         threading.Thread(target=work, daemon=True, name='Update download').start()
 
     def update_ready(self, info, cfg_changed):
+        self.update_state = 'installed'
+        self.config['previous_version'] = APP_VERSION      # this copy is TTS_TF2_64BIT.exe.old now (Go back)
+        self.config.pop('skip_version', None)
+        self.save_config()
+        self.refresh_go_back_button()
         bar = self._update_bar()
         text = f"v{info['version']} is installed - restart TF2Speech to start using it."
         if cfg_changed:

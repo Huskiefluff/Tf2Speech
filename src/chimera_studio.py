@@ -548,7 +548,9 @@ class ChimeraWindow:
         ttk.Label(tab, style='Hint.TLabel', wraplength=900, justify=tk.LEFT, text=(
             "Custom tune: NOTE:BEATS with | between phrases (C4:1 = middle C for one beat, F#4:.5, Bb3:2, r:1 = a rest). "
             "Written for a female voice; male singers sing it an octave lower. Freestyle makes up a melody that fits "
-            "your words. Words longer than a tune repeat it (up to 4 times).")).pack(anchor='w', padx=8)
+            "your words. Words longer than a tune repeat it (up to 4 times). The words go onto a tune one line of it "
+            "at a time: a comma, a full stop or a new line in your words is where a line of the tune can end.")
+        ).pack(anchor='w', padx=8)
         row = self._row(tab, pady=(8, 4))
         ttk.Button(row, text="🎤 Sing in game", command=self.sing).pack(side=tk.LEFT)
         ttk.Button(row, text="🎧 Preview (only you)", command=self.preview).pack(side=tk.LEFT, padx=6)

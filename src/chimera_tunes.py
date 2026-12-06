@@ -3,8 +3,9 @@ Tunes for CHIMERA to sing, and fitting any words onto them.
 
 Built-in tunes are traditional / public-domain melodies (and Chimera's own Daisy Bell from its MIT demo songs).
 Any words can be sung to any tune: the words are split into syllables by CHIMERA's dictionary and laid onto the
-tune a phrase at a time (a word is never split across phrases; when the words run out the last vowel is held to the
-phrase's end; when there are more words, the tune repeats). "Freestyle" makes a new melody that fits the words
+tune a phrase at a time (a word is not split across phrases unless it is longer than one; a comma, a full stop or a
+new line is where a phrase can end; notes left over hold the last vowel to the phrase's end; when there are more
+words, the tune repeats - see fit_words). "Freestyle" makes a new melody that fits the words
 exactly. Chords come from the tune, or are worked out from the melody (key finding + the best chord per bar) so a
 band can play along with any melody.
 """
@@ -83,8 +84,12 @@ TUNES = {
         phrases=["A4:1 A4:.5 A4:.5 A4:1 A4:.5 A4:.5 A4:1 D4:1 F4:1 A4:1",
                  "G4:1 G4:.5 G4:.5 G4:1 G4:.5 G4:.5 G4:1 C4:1 E4:1 G4:1",
                  "A4:1 A4:.5 A4:.5 A4:1 A4:.5 A4:.5 A4:1 B4:1 C5:1 D5:1",
-                 "C5:1 A4:1 G4:1 E4:1 D4:2 D4:2 r:2"],
-        chords=["Dm:8", "C:8", "Dm:8", "C:2 Am:2 Dm:6"],
+                 "C5:1 A4:1 G4:1 E4:1 D4:2 D4:2 r:2",
+                 # the chorus has its own rhythm ("Way, hay and up she rises"): on the verse's notes "rises" came
+                 # three notes early and its last vowel was held up the D-F-A
+                 "A4:2 A4:1.5 A4:.5 A4:1 D4:1 F4:1 A4:1", "G4:2 G4:1.5 G4:.5 G4:1 C4:1 E4:1 G4:1",
+                 "A4:2 A4:1.5 A4:.5 A4:1 B4:1 C5:1 D5:1", "C5:1 A4:1 G4:1 E4:1 D4:2 D4:2 r:2"],
+        chords=["Dm:8", "C:8", "Dm:8", "C:2 Am:2 Dm:6", "Dm:8", "C:8", "Dm:8", "C:2 Am:2 Dm:6"],
         words="What shall we do with a drunken sailor, what shall we do with a drunken sailor, what shall we do "
               "with a drunken sailor, early in the morning? Way hay and up she rises, way hay and up she rises, way "
               "hay and up she rises, early in the morning."),
@@ -97,7 +102,8 @@ TUNES = {
         chords=None, words="", register_shift=-12),
     'Shave and a Haircut': dict(
         bpm=120, beats=4,
-        phrases=["C4:1 G3:.5 G3:.5 A3:1 G3:1 r:1 B3:1 C4:1"],
+        phrases=["C4:1 G3:.5 G3:.5 A3:1 G3:1 r:1 B3:1 C4:1 r:1"],     # 8 beats, like its chords (it was 7: on a
+                                                                     # repeat the band came in a beat late)
         chords=["C:4 G:2 C:2"], words="Shave and a haircut, two bits!"),
     'Freestyle': dict(bpm=112, beats=4, phrases=[], chords=None, words="",
                       freestyle=True),
@@ -229,11 +235,24 @@ def _cut_chords(chords, lengths):
     return out
 
 
+def line_ends(text):
+    """Words typed line by line: the end of a line is a place where a phrase of the tune can end, like a comma"""
+    lines = [ln.strip() for ln in (text or '').splitlines() if ln.strip()]
+    return ' '.join(ln if ln[-1] in ',.;:!?' or i == len(lines) - 1 else ln + ',' for i, ln in enumerate(lines))
+
+
+def _held(s):
+    """a held note of a stretched word ("knoooow" -> know ~ ~), as engine.sung_syllables() writes it"""
+    return bool(s.get('melisma')) and s.get('text') == '~'
+
+
 def words_of(syls):
-    """[(first syllable index, last + 1)] for each word"""
+    """[(first syllable index, last + 1)] for each word. The held notes of a stretched word stay with it, so they
+    are never sent ahead to open the next phrase"""
     out, start = [], 0
     for i, s in enumerate(syls):
-        if s.get('wordEnd') or i == len(syls) - 1:
+        last = i == len(syls) - 1
+        if last or (s.get('wordEnd') and not _held(syls[i + 1])):
             out.append((start, i + 1))
             start = i + 1
     return out
@@ -241,10 +260,32 @@ def words_of(syls):
 
 def fit_words(syls, phrase_notes, max_rounds=4):
     """Lay syllables onto phrases (cycling through the tune up to max_rounds times). Returns (notes, syllables, lines,
-    used) where lines = [(start beat, text)] per sung phrase and used = how many syllables were sung."""
+    used) where lines = [(start beat, text)] per sung phrase and used = how many syllables were sung.
+
+    A phrase takes whole words until the next one does not fit; notes left over hold its last vowel. It ends early,
+    at a comma or full stop, only when it is at least 60% full AND the words up to the next comma would not fit in
+    the notes that are left.
+
+    Until 2026-12-04 it ended there without looking ahead, and that put the tunes' own words on the wrong notes
+    ("the melody goes off by a word or two"): Jingle Bells' "hey!" opened the next phrase and every word after it
+    came a note late, Row Your Boat's fourth "merrily" was sung on "life is but a dream", Frere Jacques and Shave
+    and a Haircut started the tune again for their last words. Two more things skipped words: a word longer than a
+    whole phrase lost its last syllables (now it runs on into the next phrase), and a phrase of rests only swallowed
+    a word."""
     words = words_of(syls)
+    ends = [bool(syls[b - 1].get('phraseEnd')) for _, b in words]      # a comma or full stop after this word
+
+    def to_next_stop(k):
+        """syllables from word k up to the next comma or full stop"""
+        n = 0
+        for j in range(k, len(words)):
+            n += words[j][1] - words[j][0]
+            if ends[j]:
+                break
+        return n
+
     notes_out, syl_out, lines = [], [], []
-    beat, w = 0.0, 0
+    beat, w, used = 0.0, 0, 0
     rounds = 0
     while w < len(words) and rounds < max_rounds:
         for ph in phrase_notes:
@@ -252,20 +293,21 @@ def fit_words(syls, phrase_notes, max_rounds=4):
                 break
             slots = sum(1 for n in ph if n[0] > 0)
             chosen, k = [], w
-            while k < len(words):
+            while k < len(words) and slots:
                 a, b = words[k]
                 if len(chosen) + (b - a) > slots:
                     break
                 chosen += list(range(a, b))
                 k += 1
-                if syls[b - 1].get('phraseEnd') and len(chosen) >= slots * 0.6:
-                    break                       # a comma or full stop near the phrase's end: start the next one fresh
-            if not chosen:                       # one word longer than the whole phrase: sing what fits
+                if (ends[k - 1] and k < len(words) and len(chosen) >= slots * 0.6
+                        and len(chosen) + to_next_stop(k) > slots):
+                    break                       # a comma near the phrase's end, and what follows would be cut in two
+            if not chosen and slots:             # one word longer than the whole phrase: it runs on into the next one
                 a, b = words[w]
                 chosen = list(range(a, a + slots))
-                k = w + 1
+                words[w] = (a + slots, b)
             seq = [syls[i] for i in chosen]
-            while len(seq) < slots:
+            while seq and len(seq) < slots:
                 seq.append(engine.hold_syllable(seq[-1]))
             text, word = [], ''
             for i in chosen:                     # whole words for the timed lyrics ("Twin" + "kle" -> "Twinkle")
@@ -277,7 +319,8 @@ def fit_words(syls, phrase_notes, max_rounds=4):
                     word = ''
             if word:
                 text.append(word)
-            lines.append((beat, ' '.join(text)))
+            if text:
+                lines.append((beat, ' '.join(text)))
             ph = [list(n) for n in ph]
             if ph[-1][0] > 0 and ph[-1][1] >= 1.0:   # a breath at the phrase's end (and a place to cut the render)
                 ph[-1][1] -= 0.5
@@ -285,9 +328,9 @@ def fit_words(syls, phrase_notes, max_rounds=4):
             notes_out += ph
             syl_out += seq
             beat += sum(n[1] for n in ph)
+            used += len(chosen)
             w = k
         rounds += 1
-    used = sum(b - a for a, b in words[:w])
     return notes_out, syl_out, lines, used
 
 
@@ -581,7 +624,7 @@ def make_song(lyrics, tune='Freestyle', singer='Male', band='A cappella', key_sh
     """A ready-to-render song (chimera_engine format) singing `lyrics` to a tune. custom_tune: "NOTE:beats ..." with
     | between phrases, used when tune == 'Custom'. harmony: one of HARMONY_NAMES (True = 'Low', as the old tick
     box). Returns (song, report)"""
-    syls = engine.sung_syllables(lyrics)                    # numbers and chat words as words, like the TTS;
+    syls = engine.sung_syllables(line_ends(lyrics))         # numbers and chat words as words, like the TTS;
                                                             # a stretched word ("knoooow") is held over more notes
     if not syls:
         raise ValueError("there are no words to sing")
@@ -605,6 +648,8 @@ def make_song(lyrics, tune='Freestyle', singer='Male', band='A cappella', key_sh
         phrases, chords = [p for p, _ in pc], [c for _, c in pc]
         beats_per_bar, bpm = t['beats'], t['bpm']
     notes, sung, lines, used = fit_words(syls, phrases)
+    if not sung:
+        raise ValueError("the tune has no notes to sing, only rests")
     # the chord timeline follows the phrases actually sung (the tune may have repeated)
     plan, ci, t_sung = [], 0, 0.0
     total = sum(n[1] for n in notes)

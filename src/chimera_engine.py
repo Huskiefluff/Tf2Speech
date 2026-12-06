@@ -360,6 +360,29 @@ SLANG = {'hmm': 'hum', 'hmmm': 'hum', 'shh': 'shush', 'pfft': 'pft', 'brr': 'bur
          'gj': 'good job', 'wp': 'well played', 'nt': 'nice try', 'ez': 'easy', 'u': 'you', 'ur': 'your',
          'r': 'are', 'w': 'with', 'b4': 'before', 'gr8': 'great', 'k': 'okay', 'kk': 'okay', 'xd': 'ex dee'}
 
+# Game words CHIMERA's dictionary lacks or reads wrongly ("uber" as "yoober", "medigun" as "med-eye-gun"), in the
+# dictionary's own notation (ARPAbet; 1 = the stressed vowel, 2 = a lighter stress). say() hands them to the engine
+# with each line; an engine older than the "words" field ignores them. Endings and joined words need no entry of
+# their own where the engine reads them from these ("ubered", "ubercharge", "minicrits").
+WORDS = {'uber': 'UW1 B ER0', 'medigun': 'M EH1 D IY0 G AH2 N', 'engie': 'EH1 N JH IY0', 'engi': 'EH1 N JH IY0',
+         'engy': 'EH1 N JH IY0', 'jarate': 'JH AH0 R AA1 T IY0', 'natascha': 'N AH0 T AA1 SH AH0',
+         'tomislav': 'T AA1 M IH0 S L AA2 V', 'kunai': 'K UW1 N AY2', 'vaccinator': 'V AE1 K S AH0 N EY2 T ER0',
+         'merasmus': 'M ER0 AE1 Z M AH0 S', 'monoculus': 'M AH0 N AA1 K Y AH0 L AH0 S', 'gibus': 'G IH1 B AH0 S',
+         'degreaser': 'D IY0 G R IY1 S ER0', 'pootis': 'P UW1 T IH0 S', 'newb': 'N UW1 B',
+         'australium': 'AO0 S T R EY1 L IY0 AH0 M', 'kazotsky': 'K AH0 Z AA1 T S K IY0', 'intel': 'IH1 N T EH2 L',
+         'teleporter': 'T EH1 L AH0 P AO2 R T ER0', 'tele': 'T EH1 L IY0', 'kritz': 'K R IH1 T S',
+         'kritzkrieg': 'K R IH1 T S K R IY2 G', 'crit': 'K R IH1 T', 'sandvich': 'S AE1 N D V IH0 CH',
+         'zatoichi': 'Z AA2 T OW0 IY1 CH IY0', 'phlog': 'F L AA1 G',
+         'phlogistinator': 'F L OW0 JH IH1 S T AH0 N EY2 T ER0', 'axtinguisher': 'AE0 K S T IH1 NG G W IH0 SH ER0',
+         'blutsauger': 'B L UW1 T S AW2 G ER0', 'shahanshah': 'SH AA1 HH AH0 N SH AA2',
+         'bushwacka': 'B UH1 SH W AE2 K AH0', 'dalokohs': 'D AA1 L AH0 K OW2 Z', 'concheror': 'K AA1 NG K ER0 ER0',
+         'machina': 'M AA1 K IH0 N AH0', 'amputator': 'AE1 M P Y AH0 T EY2 T ER0', 'trolldier': 'T R OW1 L JH ER0',
+         'pybro': 'P AY1 B R OW2', 'invis': 'IH0 N V IH1 Z', 'decloak': 'D IY0 K L OW1 K',
+         'noscope': 'N OW1 S K OW2 P', 'bhop': 'B IY1 HH AA2 P', 'bball': 'B IY1 B AO2 L',
+         'telefrag': 'T EH1 L AH0 F R AE2 G', 'frag': 'F R AE1 G', 'mannhattan': 'M AE0 N HH AE1 T AH0 N',
+         'mannrobics': 'M AE0 N R OW1 B IH0 K S', 'gaben': 'G EY1 B AH0 N', 'granary': 'G R EY1 N ER0 IY0',
+         'nominate': 'N AA1 M AH0 N EY2 T', 'respawn': 'R IY1 S P AO2 N', 'spawn': 'S P AO1 N'}
+
 
 def number_words(n):
     """1234 -> 'one thousand two hundred thirty four' (up to the billions)"""
@@ -607,6 +630,7 @@ def say(text, spec, folder):
     job['text'], hold = take_holds(text)
     if hold:
         job['hold'] = hold
+    job['words'] = WORDS
     with open(stem + '.json', 'w', encoding='utf-8') as f:
         json.dump(job, f)
     try:

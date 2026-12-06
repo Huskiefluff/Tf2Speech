@@ -29,7 +29,11 @@ SPEAKING_F0 = {'male': 112.0, 'female': 205.0, 'child': 250.0}
 # drift, brightness}, fx (an engine.FX_PRESETS name)}
 PRESETS = {
     "Male": dict(body='male'),
-    "Female": dict(body='female'),
+    # The female body as the engine ships it sounds "loose, airy" and its "thanks" comes out as "hanks": its folds
+    # stay apart for long in every cycle (open 0.13) on top of the default breathiness. Here they close more
+    # (open 0.05), with less breath, a slightly firmer voice and a touch of brightness - picked by ear from five
+    # (brightness alone, at 0.8, added a "bad speaker" edge: it makes the folds snap shut).
+    "Female": dict(body='female:open=0.05', source={'tension': 0.6, 'breathiness': 0.05, 'brightness': 0.4}),
     "Kid": dict(body='child'),
     "Slow and Clear": dict(body='male', f0=104.0, rate=0.82),
     "Foreman": dict(body='male:scale=1.22,pharynx=1.14,fold=1.4,open=-0.06', f0=92.0, rate=0.9,

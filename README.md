@@ -384,6 +384,9 @@ When TF2Speech starts, it asks GitHub whether a newer release exists (a normal r
 - **Update now** downloads the release zip and checks it against the SHA-256 checksum GitHub publishes, so a broken or tampered download is never installed.
 - The new exe is swapped in (the old one is kept as `TTS_TF2_64BIT.exe.old`), and **Restart now** starts it. Settings, voices, sounds and downloaded tools are kept. If `tts.cfg` changed, yours is kept as `tts.cfg.old` - copy the new one into TF2's `cfg` folder.
 - **Settings → Updates** switches the start-up check off, or checks now.
+- **Skip this version** on the bar hides that one release; the next one is offered again.
+- **Get early versions (newer, less tested)** in Settings → Updates also offers releases that are still being tried out. They change often; leave it off for a settled program.
+- **Go back to v…** in Settings → Updates returns to the exe you had before the last update (the `.old` file).
 
 ---
 
@@ -467,6 +470,19 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.3 (an early version)
+
+Offered only to people who tick **Get early versions** in Settings → Updates.
+
+- **Chimera speaks more clearly.** Compared sound by sound with recordings of real speakers and checked by ear: "w" no longer sounds like "l", "l", "ch" and "j" are clearer, "store" no longer sounds like "star", "th" survives before "d" and "t" ("fourth time"), and speech has more melody. On 400 test sentences a speech recogniser gets 28% of the Male voice's words wrong (was 32%) and 29% of the Female's (was 34%)
+- **Words are read by their sentence**: "that was close" / "close the door", "no use" / "use it", "a new record" / "record this"
+- **Game words and new words**: uber, medigun, engie, jarate and more are said properly, and unknown words are read as a known word with an ending or as two words joined ("headshots", "stickybomb") where Chimera used to guess letter by letter
+- **The Female Chimera voice** is retuned for speaking (less airy)
+- **Singing**: the built-in tunes put every word on its own note again
+- **Updates**: early versions, **Skip this version**, and **Go back** to the version you had before - see [Updates](#updates)
 
 ---
 
