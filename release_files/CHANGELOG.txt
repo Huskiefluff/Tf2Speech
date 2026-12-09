@@ -1,6 +1,29 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.5 (an early version)
+-------------------------
+This is an early version: it is offered only to people who tick "Get early versions" in Settings -> Updates.
+
+- New: a Volume tab with every volume in one place.
+  * Overall volume turns every voice, and Chimera's songs, up or down together.
+  * One voice: pick any voice and give it its own volume.
+  * Kinds of voice: a slider each for Windows voices, DECtalk, Chimera, Piper, TextAloud, SAPI 4, SAM and
+    eSpeak NG.
+  * Music and sounds: the same sliders as in the Chimera, DJ and Soundboard windows.
+- The voice sliders go up to 200%, for voices that come out much quieter than the rest. Above 100% the loudest
+  peaks are rounded off rather than cut flat, so a voice gets louder without crackling. Windows voices can go
+  above 100% too.
+- The volume sliders that were on the Voices tab are now on the Volume tab.
+- With the TextAloud fix of v1.2.4 (below).
+
+v1.2.4
+------
+- Fixed: TextAloud voices on a Windows that writes decimals with a comma (Spanish, German, French and others).
+  TextAloud could refuse the sound format TF2Speech asks for ("'22.05' is not a valid floating point value"),
+  and the line was then spoken by the default voice. TF2Speech now asks again with a comma and remembers which
+  form worked.
+
 v1.2.3 (an early version)
 -------------------------
 This is an early version: it is offered only to people who tick "Get early versions" in Settings -> Updates.

@@ -197,12 +197,40 @@ def is_installed():
     return COM_AVAILABLE and _progid() is not None
 
 
+def _windows_decimal_mark():
+    """What this Windows writes decimals with: ',' on Spanish or German Windows, '.' on English"""
+    try:
+        text = ctypes.create_unicode_buffer(8)
+        if ctypes.windll.kernel32.GetLocaleInfoW(0x0400, 0x000E, text, 8):  # LOCALE_USER_DEFAULT, LOCALE_SDECIMAL
+            return text.value or '.'
+    except Exception:
+        pass
+    return '.'
+
+
+_decimal_mark = '.'  # the one TextAloud took last time
+
+
 def _set_wav_output(ta, progid):
-    """Have TextAloud write 22 kHz mono WAV files"""
-    if progid == PROGIDS[0]:
-        ta.SetWavFormat(*WAV_FORMAT_4)
-    else:
-        ta.SetOutputFileFormat(*WAV_FORMAT)
+    """Have TextAloud write 22 kHz mono WAV files. A TextAloud can read the numbers the way Windows writes
+    them: on a Spanish Windows one refused '22.05' ("is not a valid floating point value") for an hour, on a
+    PC where the same call worked before and after. So a refused format is asked for again with the other
+    decimal mark, and the mark that worked is tried first from then on."""
+    global _decimal_mark
+    call, values = ((ta.SetWavFormat, WAV_FORMAT_4) if progid == PROGIDS[0]
+                    else (ta.SetOutputFileFormat, WAV_FORMAT))
+    refused = None
+    for mark in dict.fromkeys((_decimal_mark, '.', _windows_decimal_mark(), ',')):
+        try:
+            call(*(value.replace('.', mark) for value in values))
+        except Exception as e:
+            refused = refused or e  # the first answer says most; the others are guesses
+            continue
+        if mark != _decimal_mark:
+            logger.info(f"TextAloud takes its sound format with '{mark}' as the decimal mark")
+            _decimal_mark = mark
+        return
+    raise refused
 
 
 def _ask_to_close():

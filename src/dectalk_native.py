@@ -64,6 +64,27 @@ def close_cut_off_phonemes(text):
     return text[:text.rfind('>') + 1] + ']'
 
 
+def scale_samples(data, volume):
+    """16-bit audio made louder or quieter. Up to 100% it is a plain multiply. Above 100% the loudest peaks are
+    rounded off (from 80% of full scale up, never reaching it) instead of being cut flat, which is heard as a
+    crackle. Each sample is shaped by itself, so it makes no difference where the audio is cut into blocks."""
+    try:
+        import numpy as np
+    except Exception:
+        import struct
+        count = len(data) // 2
+        samples = struct.unpack(f'<{count}h', data[:count * 2])
+        return struct.pack(f'<{count}h', *[int(min(max(s * volume, -32768), 32767)) for s in samples])
+    x = np.frombuffer(data[:len(data) // 2 * 2], dtype='<i2').astype(np.float64) * (float(volume) / 32768.0)
+    if volume > 1.0:
+        knee = 0.8
+        over = np.abs(x) > knee
+        if over.any():
+            a = np.abs(x[over])
+            x[over] = np.sign(x[over]) * (knee + (1.0 - knee) * np.tanh((a - knee) / (1.0 - knee)))
+    return np.clip(np.round(x * 32768.0), -32768, 32767).astype('<i2').tobytes()
+
+
 class DECtalkNative:
     """Native DECtalk integration using say.exe"""
     
@@ -498,9 +519,6 @@ class DECtalkNative:
             chunk_size = 1024
             data = wf.readframes(chunk_size)
             
-            # Import struct for audio data manipulation
-            import struct
-            
             # Track if we were stopped during THIS playback
             was_stopped = False
             
@@ -508,14 +526,8 @@ class DECtalkNative:
             self.stop_requested = False
             
             while data and self.current_stream and not self.stop_requested:
-                # Apply volume adjustment if not 1.0
                 if volume != 1.0 and sample_width == 2:  # 16-bit audio
-                    # Convert bytes to list of 16-bit samples
-                    samples = list(struct.unpack(f'<{len(data)//2}h', data))
-                    # Apply volume
-                    samples = [int(min(max(s * volume, -32768), 32767)) for s in samples]
-                    # Convert back to bytes
-                    data = struct.pack(f'<{len(samples)}h', *samples)
+                    data = scale_samples(data, volume)
                 
                 try:
                     if self.current_stream:

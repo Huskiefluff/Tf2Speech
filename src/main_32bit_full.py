@@ -168,6 +168,21 @@ def is_special_voice(name):
                            or name.startswith(SAM_PREFIX) or name.startswith(ESPEAK_PREFIX)
                            or name.startswith(CHIMERA_PREFIX))
 
+# The Volume tab: which kind's volume a voice name falls under (anything else is a Windows voice), and the
+# volume each kind starts with
+VOLUME_KINDS = (("[DECtalk] ", 'dectalk_volume'), (TEXTALOUD_PREFIX, 'textaloud_volume'),
+                (PIPER_PREFIX, 'piper_volume'), (SAPI4_PREFIX, 'sapi4_volume'), (SAM_PREFIX, 'sam_volume'),
+                (ESPEAK_PREFIX, 'espeak_volume'), (CHIMERA_PREFIX, 'chimera_volume'))
+VOLUME_DEFAULTS = {'master_volume': 1.0, 'windows_volume': 1.0, 'dectalk_volume': 0.7, 'textaloud_volume': 1.0,
+                   'piper_volume': 1.0, 'sapi4_volume': 1.0, 'sam_volume': 1.0, 'espeak_volume': 1.0,
+                   'chimera_volume': 1.0}
+
+
+def volume_key(voice_name):
+    name = voice_name or ''
+    return next((key for prefix, key in VOLUME_KINDS if name.startswith(prefix)), 'windows_volume')
+
+
 # Try to import DECtalk native with fallback
 try:
     from dectalk_native import DECtalkNative, DECtalkManager
@@ -627,6 +642,12 @@ class TTSReplicaWASAPI:
         self.chimera = chimera_voice.ChimeraVoices(self.config.setdefault('chimera_voices', {})) \
             if CHIMERA_AVAILABLE else None
         self.chimera_volume = float(self.config.get('chimera_volume', 1.0))
+        # Volume tab: an overall volume for every voice, one for the Windows voices, and config 'voice_volumes'
+        # {voice name as in the voice lists: 0.0-2.0} = a voice's own volume, used in place of its kind's
+        self.master_volume = float(self.config.get('master_volume', 1.0))
+        self.windows_volume = float(self.config.get('windows_volume', 1.0))
+        self.config.setdefault('voice_volumes', {})
+        self._volume_vars = {}
 
         # Now initialize audio AFTER all required attributes are set
         self.init_audio()
@@ -696,6 +717,7 @@ class TTSReplicaWASAPI:
                                                     tts_device=lambda: self.config.get('audio_device', 'Default'))
                 self.chimera_studio.sing_out = self.queue_song
                 self.chimera_studio.stop_out = self.stop_song
+                self.chimera_studio.overall = lambda: self.master_volume  # the Volume tab's overall slider
             except Exception as e:
                 logger.error(f"Chimera studio failed to start: {e}")
 
@@ -1456,7 +1478,7 @@ class TTSReplicaWASAPI:
                        'random_voice_enabled', 'random_voice_exclusions', 'voice_toggle_command',
                        'textaloud_enabled', 'textaloud_volume', 'textaloud_voices', 'textaloud_idle_minutes',
                        'piper_volume', 'sapi4_volume', 'sam_volume', 'espeak_volume', 'chimera_volume',
-                       'chimera_voices'],
+                       'master_volume', 'windows_volume', 'voice_volumes', 'chimera_voices'],
             'voice_commands': ['voice_commands'],
             'user_voices': ['user_voice_preferences'],
             'announcements': ['announcements', 'announcement_enabled', 'announcement_voice'],
@@ -1676,16 +1698,12 @@ class TTSReplicaWASAPI:
         if hasattr(self, 'early_versions_var'):
             self.early_versions_var.set(bool(self.config.get('early_versions', False)))
             self.refresh_go_back_button()
-        self.dectalk_volume = float(self.config.get('dectalk_volume', 0.7))
-        if hasattr(self, 'dectalk_volume_var'):
-            self.dectalk_volume_var.set(self.dectalk_volume)
+        self.load_volumes()
         self.textaloud_enabled = bool(self.config.get('textaloud_enabled', True))
-        self.textaloud_volume = float(self.config.get('textaloud_volume', 1.0))
         if getattr(self, 'textaloud', None):
             self.textaloud.idle_minutes = float(self.config.get('textaloud_idle_minutes', 10))
         if hasattr(self, 'textaloud_enabled_var'):
             self.textaloud_enabled_var.set(self.textaloud_enabled)
-            self.textaloud_volume_var.set(self.textaloud_volume)
             self.textaloud_idle_var.set(f"{float(self.config.get('textaloud_idle_minutes', 10)):g}")
             self.refresh_textaloud_lists()
         if hasattr(self, 'tts_prefix_entry'):
@@ -1994,10 +2012,12 @@ class TTSReplicaWASAPI:
             self.create_textaloud_tab()
         if VOICES_AVAILABLE:
             self.create_voices_tab()
+        self.create_volume_tab()
         self.create_announcements_tab()
         self.create_auto_block_tab()
         self.create_help_tab()
         self.create_testing_tab()
+        self.notebook.bind('<Configure>', self.fit_tab_names, add='+')
 
         ui_theme.apply_theme(self.root, self.config.get('ui_theme', 'system'))  # colour everything just built
         self.root.after(300, self.restore_dividers)  # once the window has its final size
@@ -2035,6 +2055,25 @@ class TTSReplicaWASAPI:
         for text, command in buttons:
             ttk.Button(btns, text=text, command=command, style='Compact.TButton').pack(side=tk.LEFT, padx=(0, px(3)))
         return listbox, row + 3
+
+    def fit_tab_names(self, event=None):
+        """With every tab there (TextAloud, Voices, Volume...) the names are wider than the smallest window.
+        Take space from around the names until they fit, rather than let them be cut off."""
+        try:
+            from tkinter import font as tkfont
+            width = self.notebook.winfo_width()
+            tabs = self.notebook.tabs()
+            if width < 50 or not tabs:
+                return
+            font = tkfont.nametofont('TTSSmall')
+            text = sum(font.measure(self.notebook.tab(t, 'text')) for t in tabs)
+            # a tab is as wide as its name + the padding on both sides + 6 for its border
+            pad = next((p for p in (9, 8, 7, 6, 5, 4) if text + len(tabs) * (2 * p + 6) + 4 <= width), 4)
+            if pad != ui_theme.TAB_PADDING:
+                ui_theme.TAB_PADDING = pad
+                ttk.Style().configure('TNotebook.Tab', padding=(pad, 4))
+        except Exception as e:
+            logger.debug(f"Could not fit the tab names: {e}")
 
     def add_tab(self, title):
         """A notebook tab whose contents scroll when the window is too small for them"""
@@ -2182,11 +2221,10 @@ class TTSReplicaWASAPI:
         self.default_voice_combo = ttk.Combobox(settings_frame, width=28)
         self.default_voice_combo.grid(row=7, column=1, sticky='ew', padx=10, pady=5)
         
-        # DECtalk Voice Volume
-        ttk.Label(settings_frame, text="DECtalk Voice Volume").grid(row=8, column=0, sticky=tk.W, padx=10, pady=5)
-        self.dectalk_volume_var = tk.DoubleVar(value=self.config.get('dectalk_volume', 0.7))  # Default to 70% for DECtalk
-        dectalk_volume_frame = ttk.Frame(settings_frame)
-        dectalk_volume_frame.grid(row=8, column=1, sticky=tk.W, padx=10, pady=5)
+        # Every volume slider (this row used to hold DECtalk's) is on the Volume tab
+        ttk.Label(settings_frame, text="Voice Volume").grid(row=8, column=0, sticky=tk.W, padx=10, pady=5)
+        ttk.Button(settings_frame, text="Open the Volume tab",
+                   command=lambda: self.show_tab("Volume")).grid(row=8, column=1, sticky=tk.W, padx=10, pady=5)
         
         # Config Import/Export buttons
         config_frame = ttk.LabelFrame(settings_frame, text="Configuration Management")
@@ -2267,14 +2305,6 @@ class TTSReplicaWASAPI:
         ttk.Button(config_frame, text="Export Config", command=self.export_config).pack(side=tk.LEFT, padx=5, pady=5)
         ttk.Button(config_frame, text="Import Config", command=self.import_config).pack(side=tk.LEFT, padx=5, pady=5)
         ttk.Button(config_frame, text="Reset to Defaults", command=self.reset_config).pack(side=tk.LEFT, padx=5, pady=5)
-        # Up to 150%: DECtalk's own output peaks around 77% of full scale, so the very loudest bits may clip past ~130%
-        self.dectalk_volume_slider = ttk.Scale(dectalk_volume_frame, from_=0.0, to=1.5,
-                                               variable=self.dectalk_volume_var, 
-                                               orient=tk.HORIZONTAL, length=self.px(240))
-        self.dectalk_volume_slider.pack(side=tk.LEFT)
-        self.dectalk_volume_label = ttk.Label(dectalk_volume_frame, text=f"{int(self.dectalk_volume_var.get() * 100)}%")
-        self.dectalk_volume_label.pack(side=tk.LEFT, padx=10)
-        self.dectalk_volume_var.trace('w', self.update_dectalk_volume_label)
         
         # Populate voices
         if self.voices:
@@ -2591,16 +2621,6 @@ class TTSReplicaWASAPI:
 
         row = ttk.Frame(tab)
         row.pack(fill=tk.X, padx=10, pady=5)
-        ttk.Label(row, text="Volume:").pack(side=tk.LEFT)
-        self.textaloud_volume_var = tk.DoubleVar(value=self.textaloud_volume)
-        ttk.Scale(row, from_=0.0, to=1.5, variable=self.textaloud_volume_var,
-                  orient=tk.HORIZONTAL, length=300).pack(side=tk.LEFT, padx=5)
-        self.textaloud_volume_label = ttk.Label(row, text=f"{int(self.textaloud_volume * 100)}%")
-        self.textaloud_volume_label.pack(side=tk.LEFT)
-        self.textaloud_volume_var.trace('w', self.update_textaloud_volume_label)
-
-        row = ttk.Frame(tab)
-        row.pack(fill=tk.X, padx=10, pady=5)
         ttk.Label(row, text="Close TextAloud after").pack(side=tk.LEFT)
         self.textaloud_idle_var = tk.StringVar(value=f"{float(self.config.get('textaloud_idle_minutes', 10)):g}")
         idle_box = ttk.Spinbox(row, from_=0, to=120, width=5, textvariable=self.textaloud_idle_var,
@@ -2664,13 +2684,6 @@ class TTSReplicaWASAPI:
         self.sapi4_test_combo = ttk.Combobox(row, textvariable=self.sapi4_test_var, state='readonly', width=34)
         self.sapi4_test_combo.pack(side=tk.LEFT)
         ttk.Button(row, text="Test", command=self.test_sapi4_voice).pack(side=tk.LEFT, padx=px(6))
-        ttk.Label(row, text="Volume:").pack(side=tk.LEFT, padx=(px(16), px(4)))
-        self.sapi4_volume_var = tk.DoubleVar(value=self.sapi4_volume)
-        ttk.Scale(row, from_=0.0, to=1.5, variable=self.sapi4_volume_var, orient=tk.HORIZONTAL,
-                  length=px(160)).pack(side=tk.LEFT)
-        self.sapi4_volume_label = ttk.Label(row, text=f"{int(self.sapi4_volume * 100)}%")
-        self.sapi4_volume_label.pack(side=tk.LEFT, padx=px(4))
-        self.sapi4_volume_var.trace('w', self.update_sapi4_volume_label)
 
         rf = ttk.LabelFrame(tab, text="Retro voices (SAM and eSpeak NG)", padding=px(8))
         rf.pack(fill=tk.X, padx=10, pady=5)
@@ -2679,7 +2692,6 @@ class TTSReplicaWASAPI:
             "[SAM] SAM, Elf, Little Robot, Stuffy Guy, Little Old Lady and Extra-Terrestrial. eSpeak NG is a free "
             "robot voice (GPL-3, a one-time 13 MB download from its official GitHub page) - [eSpeak] Standard, "
             "Klatt 3, Klatt 4 and Klatt 6. Both play like DECtalk: same output device, !stop and mutes.")).pack(anchor='w')
-        self._volume_vars = {}
         row = ttk.Frame(rf)
         row.pack(fill=tk.X, pady=(px(6), 0))
         ttk.Label(row, text="SAM:", width=8).pack(side=tk.LEFT)
@@ -2689,7 +2701,6 @@ class TTSReplicaWASAPI:
                      width=20).pack(side=tk.LEFT)
         ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(SAM_PREFIX + self.sam_test_var.get())
                    ).pack(side=tk.LEFT, padx=px(6))
-        self.add_volume_slider(row, 'sam_volume')
         row = ttk.Frame(rf)
         row.pack(fill=tk.X, pady=(px(6), 0))
         ttk.Label(row, text="eSpeak:", width=8).pack(side=tk.LEFT)
@@ -2699,7 +2710,6 @@ class TTSReplicaWASAPI:
                      width=20).pack(side=tk.LEFT)
         ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(ESPEAK_PREFIX + self.espeak_test_var.get())
                    ).pack(side=tk.LEFT, padx=px(6))
-        self.add_volume_slider(row, 'espeak_volume')
         row = ttk.Frame(rf)
         row.pack(fill=tk.X, pady=(px(6), 0))
         self.espeak_status = ttk.Label(row, text="")
@@ -2755,13 +2765,6 @@ class TTSReplicaWASAPI:
         self.piper_download_btn.pack(side=tk.LEFT)
         ttk.Button(row, text="Remove", command=self.remove_piper_voice).pack(side=tk.LEFT, padx=px(6))
         ttk.Button(row, text="Test", command=self.test_piper_voice).pack(side=tk.LEFT)
-        ttk.Label(row, text="Volume:").pack(side=tk.LEFT, padx=(px(16), px(4)))
-        self.piper_volume_var = tk.DoubleVar(value=self.piper_volume)
-        ttk.Scale(row, from_=0.0, to=1.5, variable=self.piper_volume_var, orient=tk.HORIZONTAL,
-                  length=px(160)).pack(side=tk.LEFT)
-        self.piper_volume_label = ttk.Label(row, text=f"{int(self.piper_volume * 100)}%")
-        self.piper_volume_label.pack(side=tk.LEFT, padx=px(4))
-        self.piper_volume_var.trace('w', self.update_piper_volume_label)
         self.piper_progress = ttk.Label(pf, text="", style='Hint.TLabel')
         self.piper_progress.pack(anchor='w', pady=(px(4), 0))
 
@@ -2795,41 +2798,435 @@ class TTSReplicaWASAPI:
             try:
                 line = "Hi there! I'm Bonzi Buddy." if name == 'Bonzi' else f"Hello, this is {name.split(' (')[0]}."
                 if self.sapi4.render(line, name, wav):
-                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'), self.sapi4_volume)
+                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'),
+                                                  self.voice_volume(SAPI4_PREFIX + name))
             finally:
                 release_temp_file(wav)
         threading.Thread(target=work, daemon=True).start()
 
-    def update_sapi4_volume_label(self, *args):
-        volume = self.sapi4_volume_var.get()
-        self.sapi4_volume_label.config(text=f"{int(volume * 100)}%")
-        self.sapi4_volume = volume
-        self.config['sapi4_volume'] = volume
+    # ------------------------------------------------------------------ Volume tab
+    def volume_kinds(self):
+        """(volume / config key, its name on the Volume tab, are there such voices on this PC) for each kind"""
+        return [
+            ('windows_volume', "Windows voices", True),
+            ('dectalk_volume', "DECtalk", True),
+            ('chimera_volume', "Chimera", bool(self.chimera)),
+            ('piper_volume', "Piper", bool(self.piper)),
+            ('textaloud_volume', "TextAloud", bool(self.textaloud and textaloud_installed())),
+            ('sapi4_volume', "SAPI 4", bool(self.sapi4 and self.sapi4.available())),
+            ('sam_volume', "SAM", bool(self.sam)),
+            ('espeak_volume', "eSpeak NG", bool(self.espeak)),
+        ]
+
+    def voice_volume(self, voice_name):
+        """How loud a voice plays (1.0 = as it comes): the overall volume times the voice's own volume if it has
+        one on the Volume tab, otherwise times its kind's. The speech thread calls this, so plain numbers only."""
+        own = (self.config.get('voice_volumes') or {}).get(voice_name) if voice_name else None
+        try:
+            level = float(own) if own is not None else float(getattr(self, volume_key(voice_name)))
+        except (TypeError, ValueError):
+            level = 1.0
+        return max(0.0, self.master_volume * level)
+
+    def windows_voice_name(self):
+        """The Windows voice that speaks next: the one apply_voice / apply_default_voice chose last"""
+        try:
+            index = str(self.audio_manager.sapi.current_voice_index)
+        except Exception:
+            index = str(self.current_voice_id)
+        return next((v.name for v in self.voices if str(v.id) == index), None)
+
+    def speak_windows(self, text, username):
+        """One message in the Windows voice that apply_voice / apply_default_voice chose. Up to the voice's full
+        volume Windows speaks it itself, as it always has (queued to its worker; it does not hold up the speech
+        queue). Windows has nothing louder, so above 100% Windows writes the line to a WAV file instead, which
+        then plays like DECtalk does: in turn, on the same output device, with !stop, mutes and music ducking.
+        True if it was played here and is over (nothing to wait for), False if it went to the Windows worker."""
+        level = self.voice_volume(self.windows_voice_name())
+        if level > 1.0 and self.speak_windows_loud(text, username, level):
+            return True
+        self.audio_manager.speak(text, use_sync=False, tag=username, volume=int(round(100 * min(1.0, level))))
+        return False
+
+    def speak_windows_loud(self, text, username, level):
+        """A Windows voice louder than its full volume (level > 1.0): written to a WAV, then played with that
+        gain. False if it could not be done - the caller then lets Windows say it at 100%."""
+        from temp_utils import get_temp_file, release_temp_file
+        player = getattr(self, 'dectalk_native', None)
+        if not (hasattr(self.audio_manager, 'render') and hasattr(player, '_play_wav')
+                and getattr(player, 'pyaudio_available', False)):
+            return False
+        wav_path = get_temp_file(suffix='.wav', prefix='tts_windows_')
+        player.stop_requested = False
+
+        def stopped():
+            return player.stop_requested or self.currently_speaking_user != username
+        try:
+            if not self.audio_manager.render(text, wav_path, should_stop=stopped):
+                return stopped()  # cut off by !stop or a mute: over. Otherwise the voice couldn't: Windows says it
+            if stopped():
+                return True
+            return bool(player._play_wav(wav_path, self.config.get('audio_device', 'Default'), level)
+                        or player.stop_requested or stopped())
+        except Exception as e:
+            logger.error(f"A Windows voice above 100% failed: {e}")
+            return False
+        finally:
+            release_temp_file(wav_path)
+
+    def load_volumes(self):
+        """The volumes from config into the plain numbers the speech thread reads, and into the Volume tab"""
+        for key, default in VOLUME_DEFAULTS.items():
+            try:
+                setattr(self, key, float(self.config.get(key, default)))
+            except (TypeError, ValueError):
+                setattr(self, key, default)
+            if key in self._volume_vars:
+                self._volume_vars[key].set(getattr(self, key))
+        if not isinstance(self.config.get('voice_volumes'), dict):
+            self.config['voice_volumes'] = {}
+        self.refresh_volume_tab_voices()
+
+    def save_volumes_soon(self):
+        """Save once a slider has stopped moving, not on every tick"""
         if getattr(self, '_volume_save_job', None):
             self.root.after_cancel(self._volume_save_job)
         self._volume_save_job = self.root.after(500, self.save_config)
 
-    # Retro voices (SAM, eSpeak NG)
-    def add_volume_slider(self, row, key):
-        """'Volume: [slider] 100%' for the volume self.<key> (saved in config[key])"""
+    def show_tab(self, title):
+        for tab_id in self.notebook.tabs():
+            if self.notebook.tab(tab_id, 'text') == title:
+                self.notebook.select(tab_id)
+                return True
+        return False
+
+    def add_volume_row(self, parent, r, key, text, top=2.0, column=0):
+        """'name [slider] 100%' in a grid, for the volume self.<key> (saved in config[key])"""
         px = self.px
-        ttk.Label(row, text="Volume:").pack(side=tk.LEFT, padx=(px(16), px(4)))
-        var = tk.DoubleVar(value=getattr(self, key))
+        ttk.Label(parent, text=text).grid(row=r, column=column, sticky=tk.W, padx=(px(24) if column else 0, px(10)),
+                                          pady=px(2))
+        var = tk.DoubleVar(value=min(top, getattr(self, key)))
         self._volume_vars[key] = var  # tkinter forgets a variable whose Python object is gone
-        ttk.Scale(row, from_=0.0, to=1.5, variable=var, orient=tk.HORIZONTAL, length=px(160)).pack(side=tk.LEFT)
-        label = ttk.Label(row, text=f"{int(getattr(self, key) * 100)}%")
-        label.pack(side=tk.LEFT, padx=px(4))
+        ttk.Scale(parent, from_=0.0, to=top, variable=var, orient=tk.HORIZONTAL,
+                  length=px(220)).grid(row=r, column=column + 1, sticky=tk.W)
+        label = ttk.Label(parent, text=f"{int(round(getattr(self, key) * 100))}%", width=5)
+        label.grid(row=r, column=column + 2, sticky=tk.W, padx=px(6))
 
         def changed(*args):
-            volume = var.get()
-            label.config(text=f"{int(volume * 100)}%")
+            try:
+                volume = round(float(var.get()), 3)
+            except (tk.TclError, ValueError):
+                return
+            label.config(text=f"{int(round(volume * 100))}%")
             setattr(self, key, volume)
             self.config[key] = volume
-            if getattr(self, '_volume_save_job', None):
-                self.root.after_cancel(self._volume_save_job)
-            self._volume_save_job = self.root.after(500, self.save_config)
+            self.save_volumes_soon()
+            self.refresh_voice_volume_row()  # the "One voice" row shows its kind's volume until it has its own
         var.trace_add('write', changed)
+        return var
 
+    def create_volume_tab(self):
+        """Volume tab: every volume in one place - overall, one voice, each kind of voice, music and sounds"""
+        px = self.px
+        tab = self.add_tab("Volume")
+
+        box = ttk.LabelFrame(tab, text="Overall volume", padding=px(8))
+        box.pack(fill=tk.X, padx=10, pady=5)
+        grid = ttk.Frame(box)
+        grid.pack(anchor='w')
+        self.add_volume_row(grid, 0, 'master_volume', "Every voice")
+        ttk.Label(grid, style='Hint.TLabel', wraplength=px(400), justify=tk.LEFT,
+                  text="Chimera's songs too. DJ music and soundboard sounds have their own sliders at the bottom."
+                  ).grid(row=0, column=3, sticky=tk.W, padx=(px(10), 0))
+
+        box = ttk.LabelFrame(tab, text="One voice", padding=px(8))
+        box.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(box, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
+            "Give one voice its own volume. It is used in place of the volume of its kind (below); the overall "
+            "volume still applies. Hidden voices are not in the list.")).pack(anchor='w')
+        columns = ttk.Frame(box)
+        columns.pack(fill=tk.X, pady=(px(6), 0))
+        left = ttk.Frame(columns)
+        left.pack(side=tk.LEFT, anchor='n')
+        right = ttk.Frame(columns)
+        right.pack(side=tk.LEFT, anchor='n', padx=(px(10), 0))
+        row = ttk.Frame(left)
+        row.pack(fill=tk.X)
+        ttk.Label(row, text="Voice:", width=8).pack(side=tk.LEFT)
+        self.voice_volume_name = tk.StringVar()
+        self.voice_volume_combo = ttk.Combobox(row, textvariable=self.voice_volume_name, state='readonly', width=36)
+        self.voice_volume_combo.pack(side=tk.LEFT)
+        self.voice_volume_combo.bind('<<ComboboxSelected>>', lambda e: self.refresh_voice_volume_row())
+        ttk.Button(row, text="Test", command=self.test_voice_volume).pack(side=tk.LEFT, padx=px(6))
+        row = ttk.Frame(left)
+        row.pack(fill=tk.X, pady=(px(6), 0))
+        ttk.Label(row, text="Volume:", width=8).pack(side=tk.LEFT)
+        self.voice_volume_var = tk.DoubleVar(value=1.0)
+        self.voice_volume_scale = ttk.Scale(row, from_=0.0, to=2.0, variable=self.voice_volume_var,
+                                            orient=tk.HORIZONTAL, length=px(180))
+        self.voice_volume_scale.pack(side=tk.LEFT)
+        self.voice_volume_label = ttk.Label(row, text="100%", width=5)
+        self.voice_volume_label.pack(side=tk.LEFT, padx=px(6))
+        self.voice_volume_reset = ttk.Button(row, text="Remove its own volume", command=self.clear_voice_volume,
+                                             state=tk.DISABLED)
+        self.voice_volume_reset.pack(side=tk.LEFT)
+        self.voice_volume_status = ttk.Label(left, text="", style='Hint.TLabel', wraplength=px(400), justify=tk.LEFT)
+        self.voice_volume_status.pack(anchor='w', pady=(px(4), 0))
+        self.voice_volume_list_title = ttk.Label(right, text="")
+        self.voice_volume_list_title.pack(anchor='w')
+        list_frame = ttk.Frame(right)
+        list_frame.pack(anchor='w', pady=(px(2), 0))
+        self.voice_volume_list = tk.Listbox(list_frame, height=4, width=38, exportselection=False)
+        self.voice_volume_list.pack(side=tk.LEFT)
+        scrollbar = ttk.Scrollbar(list_frame, command=self.voice_volume_list.yview)
+        scrollbar.pack(side=tk.LEFT, fill=tk.Y)
+        self.voice_volume_list.config(yscrollcommand=scrollbar.set)
+        self.voice_volume_list.bind('<<ListboxSelect>>', self.pick_voice_volume)
+        self._voice_volume_names = []
+        self._voice_volume_loading = False
+        self.voice_volume_var.trace_add('write', self.voice_volume_changed)
+
+        box = ttk.LabelFrame(tab, text="Kinds of voice", padding=px(8))
+        box.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(box, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
+            "Each kind of voice comes out at its own loudness; these even them out. Above 100%, a Windows voice "
+            "takes its turn like the other kinds instead of talking over them.")).pack(anchor='w')
+        grid = ttk.Frame(box)
+        grid.pack(anchor='w', pady=(px(4), 0))
+        shown = [(key, text) for key, text, here in self.volume_kinds() if here]
+        half = (len(shown) + 1) // 2
+        for i, (key, text) in enumerate(shown):
+            self.add_volume_row(grid, i % half, key, text, column=3 * (i // half))
+
+        box = ttk.LabelFrame(tab, text="Music and sounds", padding=px(8))
+        box.pack(fill=tk.X, padx=10, pady=5)
+        ttk.Label(box, wraplength=px(760), justify=tk.LEFT, style='Hint.TLabel', text=(
+            "The same sliders as in the Chimera, DJ and Soundboard windows.")).pack(anchor='w')
+        grid = ttk.Frame(box)
+        grid.pack(anchor='w', pady=(px(4), 0))
+        self._music_volume_widgets = {}
+        self._music_volume_loading = False
+        rows = [r for r in (('chimera', "Chimera songs", 150, CHIMERA_STUDIO_AVAILABLE),
+                            ('dj', "DJ music", 100, DJ_AVAILABLE),
+                            ('soundboard', "Soundboard", 100, SOUNDBOARD_AVAILABLE)) if r[3]]
+        half = (len(rows) + 1) // 2
+        for i, (which, text, top, _here) in enumerate(rows):
+            column = 3 * (i // half)
+            ttk.Label(grid, text=text).grid(row=i % half, column=column, sticky=tk.W,
+                                            padx=(px(24) if column else 0, px(10)), pady=px(2))
+            var = tk.DoubleVar(value=0)
+            scale = ttk.Scale(grid, from_=0, to=top, variable=var, orient=tk.HORIZONTAL, length=px(220))
+            scale.grid(row=i % half, column=column + 1, sticky=tk.W)
+            label = ttk.Label(grid, text="", width=5)
+            label.grid(row=i % half, column=column + 2, sticky=tk.W, padx=px(6))
+            self._music_volume_widgets[which] = (var, label, scale)
+            var.trace_add('write', lambda *a, which=which: self.music_volume_changed(which))
+
+        self.notebook.bind('<<NotebookTabChanged>>', lambda e: self.volume_tab_shown(), add='+')
+        self.refresh_volume_tab_voices()
+        self.root.after(1500, self.tick_volume_tab)
+
+    def volume_tab_voices(self):
+        """Every voice the voice pickers offer (hidden ones left out), in the pickers' order"""
+        names = [v.name for v in self.voices if v.name and v.name not in self.hidden_voices]
+        if self.dectalk_enabled and self.dectalk_profiles:
+            names += [f"[DECtalk] {p}" for p in sorted(self.dectalk_profiles)
+                      if f"[DECtalk] {p}" not in self.hidden_voices]
+        return names + [v for v in self.extra_voice_names() if v not in self.hidden_voices]
+
+    def refresh_volume_tab_voices(self):
+        """Fill the 'One voice' dropdown; keep the chosen voice if it is still there (or has its own volume)"""
+        if not hasattr(self, 'voice_volume_combo'):
+            return
+        names = self.volume_tab_voices()
+        self.voice_volume_combo['values'] = names
+        chosen = self.voice_volume_name.get()
+        if chosen not in names and chosen not in (self.config.get('voice_volumes') or {}):
+            default = self.config.get('default_voice', '')
+            self.voice_volume_name.set(default if default in names else (names[0] if names else ''))
+        self.refresh_voice_volume_row()
+
+    def refresh_voice_volume_row(self):
+        """The 'One voice' row for the voice in its dropdown: its own volume, or its kind's until it has one"""
+        if not hasattr(self, 'voice_volume_list'):
+            return
+        name = self.voice_volume_name.get()
+        own = (self.config.get('voice_volumes') or {}).get(name)
+        key = volume_key(name)
+        kind_level = float(getattr(self, key))
+        level = min(2.0, float(own) if own is not None else kind_level)
+        self._voice_volume_loading = True
+        try:
+            self.voice_volume_var.set(level)
+        finally:
+            self._voice_volume_loading = False
+        self.voice_volume_label.config(text=f"{int(round(level * 100))}%")
+        kind = next((text for k, text, _here in self.volume_kinds() if k == key), "")
+        if not name:
+            status = "There are no voices to choose from."
+        elif own is None:
+            status = f"It uses the {kind} volume ({int(round(kind_level * 100))}%). Move the slider to give it its own."
+        else:
+            status = f"It has its own volume, in place of the {kind} volume ({int(round(kind_level * 100))}%)."
+        self.voice_volume_status.config(text=status)
+        self.voice_volume_reset.config(state=tk.NORMAL if own is not None else tk.DISABLED)
+        self.refresh_voice_volume_list()
+
+    def refresh_voice_volume_list(self):
+        """The list of voices that have their own volume, with the dropdown's voice marked"""
+        own = self.config.get('voice_volumes') or {}
+        names = sorted(own, key=str.lower)
+        rows = [f"{int(round(float(own[n]) * 100)):>4}%    {n}" for n in names]
+        if rows != list(self.voice_volume_list.get(0, tk.END)):
+            self.voice_volume_list.delete(0, tk.END)
+            for line in rows:
+                self.voice_volume_list.insert(tk.END, line)
+        self._voice_volume_names = names
+        self.voice_volume_list.selection_clear(0, tk.END)
+        if self.voice_volume_name.get() in names:
+            self.voice_volume_list.selection_set(names.index(self.voice_volume_name.get()))
+        self.voice_volume_list_title.config(text="Voices with their own volume (click one to change it):" if names
+                                            else "No voice has its own volume yet.")
+
+    def voice_volume_changed(self, *args):
+        """The 'One voice' slider was moved: that voice now has its own volume"""
+        if self._voice_volume_loading:
+            return
+        name = self.voice_volume_name.get()
+        if not name:
+            return
+        try:
+            volume = round(float(self.voice_volume_var.get()), 3)
+        except (tk.TclError, ValueError):
+            return
+        self.config.setdefault('voice_volumes', {})[name] = volume
+        self.save_volumes_soon()
+        self.refresh_voice_volume_row()
+
+    def clear_voice_volume(self):
+        """Back to its kind's volume"""
+        if (self.config.get('voice_volumes') or {}).pop(self.voice_volume_name.get(), None) is not None:
+            self.save_volumes_soon()
+        self.refresh_voice_volume_row()
+
+    def pick_voice_volume(self, event=None):
+        chosen = self.voice_volume_list.curselection()
+        if chosen and chosen[0] < len(self._voice_volume_names):
+            self.voice_volume_name.set(self._voice_volume_names[chosen[0]])
+            self.refresh_voice_volume_row()
+
+    def test_voice_volume(self):
+        name = self.voice_volume_name.get()
+        if name:
+            self.preview_voice(name)
+
+    def preview_voice(self, voice_name):
+        """Say a short line in any voice, as loud as it is in chat. While the TTS is started it takes its turn in
+        the speech queue; otherwise it is said straight away."""
+        short = voice_name.split('] ', 1)[-1].split(' - ')[0]
+        line = f"Hello, this is {short}. This is how loud I am."
+        user = "[Volume test]"
+        if self.is_running:
+            self.speak(line, voice_name=voice_name, username=user)
+            return
+        if not is_special_voice(voice_name) and not (self.audio_manager and self.apply_voice(voice_name)):
+            return
+
+        def work():
+            self.currently_speaking_user = user  # the speak_... functions stop when it is someone else's turn
+            try:
+                if voice_name.startswith("[DECtalk] "):
+                    if self.dectalk_native and self.dectalk_native.is_available():
+                        self.dectalk_native.speak(line, voice_name[len("[DECtalk] "):], use_wav=True,
+                                                  device_override=self.config.get('audio_device', 'Default'),
+                                                  volume=self.voice_volume(voice_name))
+                elif voice_name.startswith(SAPI4_PREFIX):
+                    self.speak_sapi4(line, voice_name, user)
+                elif voice_name.startswith(PIPER_PREFIX):
+                    self.speak_piper(line, voice_name, user)
+                elif voice_name.startswith(TEXTALOUD_PREFIX):
+                    self.speak_textaloud(line, voice_name, user)
+                elif is_special_voice(voice_name):
+                    self.speak_retro(line, voice_name, user)
+                else:
+                    self.speak_windows(line, user)
+            except Exception as e:
+                logger.error(f"Testing {voice_name} failed: {e}")
+            finally:
+                if self.currently_speaking_user == user:
+                    self.currently_speaking_user = None
+        threading.Thread(target=work, daemon=True).start()
+
+    # Music and sounds: the Chimera window's song volume, the DJ's and the soundboard's, shown here too
+    def music_volume_engines(self):
+        return {'chimera': (getattr(self, 'chimera_studio', None), getattr(self, 'chimera_window', None)),
+                'dj': (getattr(self, 'dj', None), getattr(self, 'dj_window', None)),
+                'soundboard': (getattr(self, 'soundboard', None), getattr(self, 'soundboard_window', None))}
+
+    def refresh_music_volumes(self):
+        """The three sliders follow their engines (their own windows may have changed them)"""
+        engines = self.music_volume_engines()
+        self._music_volume_loading = True
+        try:
+            for which, (var, label, scale) in self._music_volume_widgets.items():
+                engine = engines[which][0]
+                if not engine:
+                    scale.state(['disabled'])
+                    label.config(text="")
+                    continue
+                scale.state(['!disabled'])
+                value = int(engine.get('volume'))
+                if int(round(var.get())) != value:
+                    var.set(value)
+                label.config(text=f"{value}%")
+        finally:
+            self._music_volume_loading = False
+
+    def music_volume_changed(self, which):
+        if self._music_volume_loading:
+            return
+        var, label, _scale = self._music_volume_widgets[which]
+        engine, window = self.music_volume_engines()[which]
+        try:
+            value = int(round(float(var.get())))
+        except (tk.TclError, ValueError):
+            return
+        if not engine or value == int(engine.get('volume')):
+            return
+        engine.settings['volume'] = value  # live; the settings are a part of config
+        label.config(text=f"{value}%")
+        self.save_volumes_soon()
+        try:  # its own window, if open, shows the same number
+            if window is not None and window.win.winfo_exists():
+                window.volume_var.set(value)
+                if hasattr(window, 'volume_label'):
+                    window.volume_label.config(text=f"{value}%")
+        except Exception:
+            pass
+
+    def volume_tab_shown(self):
+        try:
+            if self.notebook.tab(self.notebook.select(), 'text') != "Volume":
+                return False
+        except Exception:
+            return False
+        self.refresh_volume_tab_voices()
+        self.refresh_music_volumes()
+        return True
+
+    def tick_volume_tab(self):
+        """Every second while the Volume tab is in front, the music sliders follow the other windows' sliders"""
+        try:
+            if self.notebook.tab(self.notebook.select(), 'text') == "Volume":
+                self.refresh_music_volumes()
+        except Exception:
+            pass
+        try:
+            self.root.after(1000, self.tick_volume_tab)
+        except Exception:
+            pass
+
+    # Retro voices (SAM, eSpeak NG)
     def test_retro_voice(self, voice_name):
         found = self.retro_engine(voice_name)
         if not found:
@@ -2870,7 +3267,6 @@ class TTSReplicaWASAPI:
         self.chimera_test_combo.pack(side=tk.LEFT)
         ttk.Button(row, text="Test", command=lambda: self.test_retro_voice(CHIMERA_PREFIX + self.chimera_test_var.get())
                    ).pack(side=tk.LEFT, padx=px(6))
-        self.add_volume_slider(row, 'chimera_volume')
 
         maker = ttk.LabelFrame(cf_, text="Make your own Chimera voice", padding=px(6))
         maker.pack(fill=tk.X, pady=(px(6), 0))
@@ -2951,7 +3347,8 @@ class TTSReplicaWASAPI:
             wav = get_temp_file(suffix='.wav', prefix='tts_chimera_')
             try:
                 if self.chimera.render(f"Hello, this is {name}. Nice shot, gg.", None, wav, spec=spec):
-                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'), self.chimera_volume)
+                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'),
+                                                  self.master_volume * self.chimera_volume)
             except Exception as e:
                 logger.error(f"Testing a Chimera voice failed: {e}")
             finally:
@@ -3230,19 +3627,11 @@ class TTSReplicaWASAPI:
             try:
                 name = key.split('-')[1] if key.count('-') >= 2 else key
                 if self.piper.render(f"Hello, this is {name}.", key, wav):
-                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'), self.piper_volume)
+                    self.dectalk_native._play_wav(wav, self.config.get('audio_device', 'Default'),
+                                                  self.voice_volume(PIPER_PREFIX + key))
             finally:
                 release_temp_file(wav)
         threading.Thread(target=work, daemon=True).start()
-
-    def update_piper_volume_label(self, *args):
-        volume = self.piper_volume_var.get()
-        self.piper_volume_label.config(text=f"{int(volume * 100)}%")
-        self.piper_volume = volume
-        self.config['piper_volume'] = volume
-        if getattr(self, '_volume_save_job', None):
-            self.root.after_cancel(self._volume_save_job)
-        self._volume_save_job = self.root.after(500, self.save_config)
 
     def create_help_tab(self):
         """Help tab with instructions and information"""
@@ -4304,7 +4693,7 @@ OTHER
                             
                             # Speak with native DECtalk directly with volume control
                             logger.info(f"Sending {len(text_to_speak)} chars to DECtalk")
-                            dectalk_volume = self.dectalk_volume
+                            dectalk_volume = self.voice_volume(current_voice)
                             success = self.dectalk_native.speak(text_to_speak, profile_name, use_wav=True, device_override=current_device, volume=dectalk_volume)
                             if success:
                                 used_special_voice = True
@@ -4329,7 +4718,7 @@ OTHER
                                 logger.info("DECtalk speech did not complete (stopped or failed)")
                         else:
                             logger.warning("DECtalk not available, falling back to SAPI5")
-                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                            used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     elif current_voice and current_voice.startswith(SAPI4_PREFIX):
                         logger.info(f"Using SAPI 4 voice: {current_voice}")
                         if self.speak_sapi4(text_to_speak, current_voice, msg.get('username')):
@@ -4337,7 +4726,7 @@ OTHER
                         else:
                             logger.warning("SAPI 4 voice unavailable, using the default voice")
                             self.apply_default_voice()
-                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                            used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     elif current_voice and current_voice.startswith(PIPER_PREFIX):
                         logger.info(f"Using Piper voice: {current_voice}")
                         if self.speak_piper(text_to_speak, current_voice, msg.get('username')):
@@ -4345,7 +4734,7 @@ OTHER
                         else:
                             logger.warning("Piper voice unavailable, using the default voice")
                             self.apply_default_voice()
-                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                            used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     elif current_voice and (current_voice.startswith(SAM_PREFIX)
                                             or current_voice.startswith(ESPEAK_PREFIX)
                                             or current_voice.startswith(CHIMERA_PREFIX)):
@@ -4355,7 +4744,7 @@ OTHER
                         else:
                             logger.warning("Retro voice unavailable, using the default voice")
                             self.apply_default_voice()
-                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                            used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     elif current_voice and current_voice.startswith(TEXTALOUD_PREFIX):
                         logger.info(f"Using TextAloud voice: {current_voice}")
                         if self.speak_textaloud(text_to_speak, current_voice, msg.get('username')):
@@ -4364,11 +4753,11 @@ OTHER
                             # TextAloud missing or broken: say it in the Default Voice rather than lose the line
                             logger.warning("TextAloud voice unavailable, using the default voice")
                             self.apply_default_voice()
-                            self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                            used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     else:
                         # Normal SAPI5 speech
                         logger.info(f"Using SAPI5 speech - Voice: {current_voice}")
-                        self.audio_manager.speak(text_to_speak, use_sync=False, tag=msg.get('username'))
+                        used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     
                     # Wait for speech to complete or be interrupted (only for SAPI5)
                     # Windows voices normally don't hold up the queue, so DECtalk and Windows voices can talk over
@@ -4509,15 +4898,6 @@ OTHER
         else:
             self.refresh_textaloud_lists()
 
-    def update_textaloud_volume_label(self, *args):
-        volume = self.textaloud_volume_var.get()
-        self.textaloud_volume_label.config(text=f"{int(volume * 100)}%")
-        self.textaloud_volume = volume
-        self.config['textaloud_volume'] = volume
-        if getattr(self, '_volume_save_job', None):
-            self.root.after_cancel(self._volume_save_job)
-        self._volume_save_job = self.root.after(500, self.save_config)
-
     def speak_sapi4(self, text, voice_name, username):
         """Speak one message in an old SAPI 4 voice: the 32-bit helper writes a WAV, which plays like DECtalk"""
         from temp_utils import get_temp_file, release_temp_file
@@ -4533,7 +4913,7 @@ OTHER
             if not self.sapi4.render(text, voice_name[len(SAPI4_PREFIX):], wav_path, should_stop=stopped):
                 return stopped()  # cut off by !stop or a mute: not a failure
             if not stopped():
-                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.sapi4_volume)
+                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.voice_volume(voice_name))
             return True
         except Exception as e:
             logger.error(f"SAPI 4 voice '{voice_name}' failed: {e}")
@@ -4559,7 +4939,7 @@ OTHER
             if not self.piper.render(text, voice_name[len(PIPER_PREFIX):], wav_path, should_stop=stopped):
                 return stopped()  # cut off by !stop or a mute: not a failure
             if not stopped():
-                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.piper_volume)
+                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.voice_volume(voice_name))
             return True
         except Exception as e:
             logger.error(f"Piper voice '{voice_name}' failed: {e}")
@@ -4570,13 +4950,13 @@ OTHER
     def retro_engine(self, voice_name):
         """(engine, voice, volume) for a [SAM] or [eSpeak] voice, or None if its engine isn't there"""
         if voice_name.startswith(SAM_PREFIX) and self.sam and self.sam.available():
-            return self.sam, voice_name[len(SAM_PREFIX):], self.sam_volume
+            return self.sam, voice_name[len(SAM_PREFIX):], self.voice_volume(voice_name)
         if voice_name.startswith(ESPEAK_PREFIX) and self.espeak and self.espeak.available():
-            return self.espeak, voice_name[len(ESPEAK_PREFIX):], self.espeak_volume
+            return self.espeak, voice_name[len(ESPEAK_PREFIX):], self.voice_volume(voice_name)
         if voice_name.startswith(CHIMERA_PREFIX) and self.chimera and self.chimera.available():
             name = voice_name[len(CHIMERA_PREFIX):]
             if name in self.chimera.names():
-                return self.chimera, name, self.chimera_volume
+                return self.chimera, name, self.voice_volume(voice_name)
         return None
 
     def speak_retro(self, text, voice_name, username):
@@ -4677,7 +5057,7 @@ OTHER
             if not self.textaloud.render(text, voice, wav_path, should_stop=stopped):
                 return stopped()  # cut off during the ~1 s render: not a failure, so no fallback voice
             if not stopped():
-                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.textaloud_volume)
+                player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.voice_volume(voice_name))
             return True
         except Exception as e:
             logger.error(f"TextAloud voice '{voice}' failed: {e}")
@@ -5292,16 +5672,6 @@ OTHER
         messagebox.showinfo("Saved", "Auto-block keywords saved")
     
     
-    def update_dectalk_volume_label(self, *args):
-        """Update DECtalk volume label and save to config"""
-        volume = self.dectalk_volume_var.get()
-        self.dectalk_volume_label.config(text=f"{int(volume * 100)}%")
-        # Save to config once the slider stops moving, not on every tick
-        self.dectalk_volume = volume
-        self.config['dectalk_volume'] = volume
-        if getattr(self, '_volume_save_job', None):
-            self.root.after_cancel(self._volume_save_job)
-        self._volume_save_job = self.root.after(500, self.save_config)
     
     def refresh_voice_commands_display(self):
         """After DECtalk profiles change: refresh the voice pickers and the Voice Commands list.
@@ -5467,10 +5837,10 @@ OTHER
         test_text = f"Testing {name} voice profile."
         
         if self.dectalk_native and self.dectalk_native.is_available():
-            # Test with native DECtalk - same volume slider and output device as real chat messages
+            # Test with native DECtalk - same volume and output device as real chat messages
             success = self.dectalk_native.speak(test_text, name, use_wav=True,
                                                 device_override=self.config.get('audio_device', 'Default'),
-                                                volume=self.dectalk_volume)
+                                                volume=self.voice_volume(f"[DECtalk] {name}"))
             if success:
                 logger.info(f"Tested DECtalk profile: {name} with native DECtalk")
             else:
@@ -5555,6 +5925,7 @@ OTHER
         self.refresh_voice_combos()
         if hasattr(self, 'longform_voice_combo'):
             self.populate_longform_voice_combo()
+        self.refresh_volume_tab_voices()
 
     def refresh_available_voices(self):
         """Every voice, hidden ones marked "(hidden)" - hidden voices are left out of all the voice pickers and

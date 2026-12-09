@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 # SAPI Speak() flag: read the text as plain words. With flag 0, a message starting with "<" is parsed as SAPI
 # markup, so "!tts <silence msec=...>" could make minutes of dead air or <spell>/<pron> could dodge blocked words
 SVSF_IS_NOT_XML = 16
+SVSF_ASYNC = 1                # Speak() returns at once
+SVSF_PURGE = 2                # drop what is being spoken
+SAFT_44KHZ_16BIT_MONO = 34    # the WAV format a Windows voice is written to a file in (render)
+SSFM_CREATE_FOR_WRITE = 3
 
 class SAPI5Direct:
     """Direct SAPI5 control with output device selection"""
@@ -39,6 +43,7 @@ class SAPI5Direct:
         self.worker_busy = False  # True while the worker is setting up or speaking a message
         self.current_tag = None   # who the message being spoken now came from (for stop_tag)
         self.cancelled_tag = None # (tag, time) of the last stop_tag, so a message about to start is skipped too
+        self._render_local = threading.local()  # each thread that writes WAV files (render) has a SAPI voice of its own
 
         try:
             # Initialize COM in main thread
@@ -190,18 +195,68 @@ class SAPI5Direct:
             logger.error(f"Failed to set output device: {e}")
             return False
             
-    def speak(self, text: str, tag=None):
-        """Speak text using SAPI5 with async support. tag = who it's from (lets stop_tag cut just them)."""
+    def speak(self, text: str, tag=None, volume=None):
+        """Speak text using SAPI5 with async support. tag = who it's from (lets stop_tag cut just them).
+        volume = 0-100 for this message (None = full; a Windows voice has nothing above its full volume)."""
         try:
             if not text:
                 return
                 
-            # Queue speech for worker thread, with the voice/output chosen for THIS message - the worker may not
-            # get to it until other messages have changed the current voice
-            self.speech_queue.put((text, self.current_voice_index, self.current_output_index, tag))
+            # Queue speech for worker thread, with the voice/output/volume chosen for THIS message - the worker
+            # may not get to it until other messages have changed the current voice
+            self.speech_queue.put((text, self.current_voice_index, self.current_output_index, tag, volume))
 
         except Exception as e:
             logger.error(f"Failed to queue speech: {e}")
+
+    def render(self, text, wav_path, voice_index=None, should_stop=None):
+        """Have a Windows voice write `text` to a WAV file instead of saying it out loud, so it can be played
+        louder than a Windows voice's full volume. The voice is the current one unless voice_index is given.
+        It uses a SAPI voice of its own on the calling thread, so the worker that speaks out loud is left alone.
+        Writing is far quicker than speaking (minutes of speech in a second); should_stop() is asked meanwhile.
+        False if the voice could not do it or should_stop() said so."""
+        if not text:
+            return False
+        index = self.current_voice_index if voice_index is None else voice_index
+        local = self._render_local
+        stream = None
+        try:
+            if getattr(local, 'voice', None) is None:
+                pythoncom.CoInitialize()
+                local.voice = win32com.client.Dispatch("SAPI.SpVoice")
+                local.voice.Volume = 100
+                local.voice.Rate = 0
+            voice = local.voice
+            voices = voice.GetVoices()
+            if index >= voices.Count:
+                return False
+            voice.Voice = voices.Item(index)
+            stream = win32com.client.Dispatch("SAPI.SpFileStream")
+            stream.Format.Type = SAFT_44KHZ_16BIT_MONO
+            stream.Open(str(wav_path), SSFM_CREATE_FOR_WRITE, False)
+            voice.AllowAudioOutputFormatChangesOnNextSet = False
+            voice.AudioOutputStream = stream
+            voice.Speak(text, SVSF_IS_NOT_XML | SVSF_ASYNC)  # plain text, as the worker speaks it
+            cut = False
+            while not voice.WaitUntilDone(20):
+                if should_stop and should_stop():
+                    voice.Speak("", SVSF_IS_NOT_XML | SVSF_ASYNC | SVSF_PURGE)
+                    voice.WaitUntilDone(2000)
+                    cut = True
+                    break
+            stream.Close()
+            stream = None
+            return not cut
+        except Exception as e:
+            logger.warning(f"Could not write the Windows voice to a file: {e}")
+            local.voice = None  # a fresh one next time
+            return False
+        finally:
+            if stream is not None:
+                try:
+                    stream.Close()
+                except Exception:
+                    pass
 
     def is_busy(self):
         """True while a message is being spoken or waiting in the worker's queue"""
@@ -332,8 +387,10 @@ class SAPI5Direct:
             if isinstance(item, tuple):
                 text, voice_index, output_index = item[:3]
                 tag = item[3] if len(item) > 3 else None
+                volume = item[4] if len(item) > 4 else None
             else:  # plain text queued by older callers: use whatever is current
                 text, voice_index, output_index, tag = item, self.current_voice_index, self.current_output_index, None
+                volume = None
 
             self.worker_busy = True
             self.current_tag = tag
@@ -353,6 +410,12 @@ class SAPI5Direct:
                         logger.debug(f"Worker: Using voice {voice_index}")
                 except Exception as e:
                     logger.warning(f"Worker: could not set voice/output, using the previous one: {e}")
+                try:  # this message's volume (the Volume tab); set every time, so the next one isn't left quiet
+                    level = 100 if volume is None else max(0, min(100, int(round(float(volume)))))
+                    if self.worker_sapi.Volume != level:
+                        self.worker_sapi.Volume = level
+                except Exception as e:
+                    logger.warning(f"Worker: could not set the volume: {e}")
 
                 # A !stop that landed while we were setting up should still stop this message - and so should
                 # a mute/block of this sender that happened just now
@@ -546,7 +609,7 @@ class DirectOutputTTS:
         logger.info("DECtalk manager configured")
         
         
-    def speak(self, text: str, voice_type: str = None, use_sync: bool = False, tag=None):
+    def speak(self, text: str, voice_type: str = None, use_sync: bool = False, tag=None, volume=None):
         """Speak text with specified voice type
 
         Args:
@@ -554,6 +617,7 @@ class DirectOutputTTS:
             voice_type: Voice type (e.g., "dectalk")
             use_sync: Whether to use synchronous mode (ignored for compatibility)
             tag: who the message is from, so stop_user() can cut just them off
+            volume: 0-100 for a Windows voice (None = full volume)
         """
 
         # Route to appropriate engine
@@ -561,7 +625,11 @@ class DirectOutputTTS:
             self.dectalk_manager.speak(text)
         else:
             # Default to SAPI5
-            self.sapi.speak(text, tag=tag)
+            self.sapi.speak(text, tag=tag, volume=volume)
+
+    def render(self, text, wav_path, should_stop=None):
+        """The current Windows voice written to a WAV file instead of spoken (see SAPI5Direct.render)"""
+        return self.sapi.render(text, wav_path, should_stop=should_stop)
 
     def stop_user(self, tag):
         """Cut off one sender's Windows-voice speech (playing and waiting) - for mute/block"""

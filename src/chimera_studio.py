@@ -177,6 +177,7 @@ class ChimeraStudio:
         # queue (it plays where the TTS voices play: no DJ, no announcement); stop_out() stops what is playing there
         self.sing_out = None
         self.stop_out = None
+        self.overall = None   # set by the main window: its overall voice volume (Volume tab), 1.0 = as it is
         self._render_lock = threading.Lock()
         self._last_sing = {}
         self._sing_busy = 0
@@ -318,7 +319,12 @@ class ChimeraStudio:
         return info
 
     def volume(self):
-        return max(0, min(150, int(self.get('volume')))) / 100
+        """How loud songs play: the song volume, times the main window's overall voice volume"""
+        level = max(0, min(150, int(self.get('volume')))) / 100
+        try:
+            return level * (float(self.overall()) if self.overall else 1.0)
+        except Exception:
+            return level
 
     def dj_ready(self):
         return bool(self.dj and make_track and self.dj.ffmpeg_path())
@@ -471,7 +477,8 @@ class ChimeraWindow:
         self.cancel_btn = ttk.Button(bottom, text="Cancel", command=self.cancel, state=tk.DISABLED)
         self.cancel_btn.pack(side=tk.RIGHT)
         ttk.Button(bottom, text="■ Stop sound", command=self.studio.stop).pack(side=tk.RIGHT, padx=6)
-        ttk.Label(bottom, text="Volume").pack(side=tk.RIGHT, padx=(12, 2))
+        # songs only: the voices' own volume is on the main window's Volume tab (so is this slider)
+        ttk.Label(bottom, text="Song volume").pack(side=tk.RIGHT, padx=(12, 2))
         self.volume_var = tk.IntVar(value=int(studio.get('volume')))
         ttk.Scale(bottom, from_=0, to=150, variable=self.volume_var, orient=tk.HORIZONTAL, length=130,
                   command=lambda v: self._volume_changed()).pack(side=tk.RIGHT)

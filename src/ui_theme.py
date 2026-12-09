@@ -297,7 +297,7 @@ def _flat_theme(root, c):
     # tabs
     style.configure('TNotebook', background=bg, bordercolor=border, lightcolor=bg, darkcolor=bg,
                     tabmargins=(0, 2, 0, 0))
-    style.configure('TNotebook.Tab', padding=(9, 4), font='TTSSmall', bordercolor=border, foreground=c['hint'],
+    style.configure('TNotebook.Tab', padding=(TAB_PADDING, 4), font='TTSSmall', bordercolor=border, foreground=c['hint'],
                     **flat(c['tab']))
     style.map('TNotebook.Tab', background=[('selected', bg), ('active', c['tab_hover'])],
               lightcolor=[('selected', bg), ('active', c['tab_hover'])],
@@ -344,6 +344,10 @@ def _classic_theme(root, c):
     style.configure('Title.TLabel', font=('Arial', 12, 'bold'))
     style.configure('Hint.TLabel', foreground=c['hint'])
     style.configure('Compact.TButton', padding=(2, 1))
+
+
+# Space left and right of a tab's name. The main window lowers it when all its tab names would not fit.
+TAB_PADDING = 9
 
 
 def apply_theme(root, choice='system'):

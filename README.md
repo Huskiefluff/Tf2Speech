@@ -29,6 +29,7 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **TextAloud voices** *(new, optional)* - If you own voices that only run inside TextAloud (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
 - **Chimera** *(new in v1.2.2)* - A simulated human voice that speaks and sings: 19 character voices plus your own, `!sing` in chat, harmony voices or a barbershop quartet singing along, and a studio window for songs
 - **Mic back on after a map change** *(new in v1.2.2)* - The game drops your mic on every map change; TF2Speech can turn it back on by itself, or run any console commands you choose (send a bot to spectator, for example)
+- **Volume tab** *(new in v1.2.5, an early version)* - Every volume in one place: overall, one for each kind of voice, one of its own for any single voice (up to 200%), and the music and sound sliders
 - **New look** *(new)* - A flat Light / Dark / Match Windows look, or the Classic look; every part resizes smoothly, tabs scroll instead of getting cut off, sharp at any Windows scaling
 
 ---
@@ -347,11 +348,11 @@ The **Voices** tab gets you more voices:
 - **SAM** (Software Automatic Mouth, 1982) - the talking voice of the Commodore 64, the Atari 8-bit computers and the Apple II, built in with its six original presets: `[SAM] SAM`, `Elf`, `Little Robot`, `Stuffy Guy`, `Little Old Lady` and `Extra-Terrestrial`. It's the reverse-engineered C version by Sebastian Macke and others ([s-macke/SAM](https://github.com/s-macke/SAM)), built unmodified as `sam.exe` (source in [tools/sam](tools/sam)). SAM has no licence - its original publisher, Don't Ask Software (later SoftVoice, Inc.), can't be reached and its authors call it abandonware; see `THIRD-PARTY-NOTICES.txt`.
 - **eSpeak NG** - classic robot voices: `[eSpeak] Standard`, `Klatt 3`, `Klatt 4` and `Klatt 6`. Press **Download eSpeak NG (13 MB)** in the Voices tab: it fetches eSpeak NG 1.52.0 from its [official GitHub release](https://github.com/espeak-ng/espeak-ng/releases/tag/1.52.0), checks its checksum and unpacks it into the voices folder - nothing is installed in Windows and no admin rights are needed. eSpeak NG is GPL 3.0 and runs as its own program, so it isn't part of TF2Speech.
 
-Both have a **Test** button and their own volume slider under **Retro voices** in the Voices tab, and work like every other voice (`!stop`, mutes, the output device, the music ducking).
+Both have a **Test** button under **Retro voices** in the Voices tab (their volume is on the [Volume](#volume) tab), and work like every other voice (`!stop`, mutes, the output device, the music ducking).
 
 ### Classic SAPI 4 voices (optional)
 
-The old SAPI 4 voices from the late 90s - Microsoft Sam / Mike / Mary 4.0 and their variants, Lernout & Hauspie TruVoice (BonziBuddy's voice) and others - work too, if they are installed on your PC. They appear in every voice list as `[SAPI4] ...`, plus a ready-made **`[SAPI4] Bonzi`** (TruVoice Adult Male #2 at BonziBuddy's pitch and speed). The **Voices** tab shows what was found and has a **Test** button and a volume slider.
+The old SAPI 4 voices from the late 90s - Microsoft Sam / Mike / Mary 4.0 and their variants, Lernout & Hauspie TruVoice (BonziBuddy's voice) and others - work too, if they are installed on your PC. They appear in every voice list as `[SAPI4] ...`, plus a ready-made **`[SAPI4] Bonzi`** (TruVoice Adult Male #2 at BonziBuddy's pitch and speed). The **Voices** tab shows what was found and has a **Test** button; their volume is on the [Volume](#volume) tab.
 
 You need the Microsoft SAPI 4.0 runtime (`spchapi.exe`) and the voice packages (for example `tv_enua.exe` for TruVoice) installed. These used to be free Microsoft Agent downloads; Microsoft no longer hosts them, and TF2Speech doesn't include or download them. Without SAPI 4 the Voices tab just says it isn't installed.
 
@@ -370,6 +371,17 @@ Some voices sold for TextAloud (for example Acapela "Will From Afar" bought from
 **The 31-day limit:** TextAloud lets other programs speak through it for only 31 days after it is first installed. After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working, and TF2Speech says those lines in your default voice. Reinstalling does not change that; only NextUp can unlock it. TextAloud 4 is recognised since v1.2.2, but speaking through it could not be tested yet for that reason.
 
 ---
+
+### Volume
+
+The **Volume** tab has every volume in one place:
+
+- **Overall volume** turns every voice, and Chimera's songs, up or down together.
+- **One voice**: pick a voice from the list and move its slider to give that voice its own volume. It is used in place of the volume of its kind; **Remove its own volume** puts it back. Hidden voices are not in the list.
+- **Kinds of voice**: a slider each for Windows voices, DECtalk, Chimera, Piper, TextAloud, SAPI 4, SAM and eSpeak NG - each kind comes out at its own loudness, and these even them out.
+- **Music and sounds**: the same sliders as in the Chimera, DJ and Soundboard windows.
+
+The voice sliders go up to 200%, for voices that come out much quieter than the rest. Above 100% the loudest peaks are rounded off rather than cut flat, so a voice gets louder without crackling. Windows itself has nothing above a voice's full volume, so a Windows voice set above 100% is first written to a sound file and then played louder; it then takes its turn like DECtalk and the other kinds, where it would otherwise talk over them.
 
 ## Appearance
 
@@ -470,6 +482,23 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.5 (an early version)
+
+Offered only to people who tick **Get early versions** in Settings → Updates.
+
+- **A Volume tab** with every volume in one place: an overall volume, a volume of its own for any single voice, a slider for each kind of voice, and the music and sound sliders of the Chimera, DJ and Soundboard windows - see [Volume](#volume)
+- **Voices up to 200%**, for voices that come out much quieter than the rest; the loudest peaks are rounded off rather than cut flat. Windows voices can go above 100% too
+- The volume sliders that were on the Voices tab are now on the Volume tab
+- With the TextAloud fix of v1.2.4
+
+---
+
+## What's new in v1.2.4
+
+- Fixed: **TextAloud voices on a Windows that writes decimals with a comma** (Spanish, German, French and others). TextAloud could refuse the sound format TF2Speech asks for (`'22.05' is not a valid floating point value`), and the line was then spoken by the default voice. TF2Speech now asks again with a comma and remembers which form worked
 
 ---
 
