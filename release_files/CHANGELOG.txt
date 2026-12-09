@@ -1,6 +1,13 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.4
+------
+- Fixed: TextAloud voices on a Windows that writes decimals with a comma (Spanish, German, French and others).
+  TextAloud could refuse the sound format TF2Speech asks for ("'22.05' is not a valid floating point value"),
+  and the line was then spoken by the default voice. TF2Speech now asks again with a comma and remembers which
+  form worked.
+
 v1.2.2
 ------
 - New: Chimera voices. CHIMERA (by Jameson Hodge, MIT licence) is a simulated human voice - lungs, vocal folds
