@@ -55,6 +55,16 @@ HANG_SECONDS = 4            # its window not answering for this long = frozen (i
 FAILURE_LIMIT = 3           # this many failures...
 FAILURE_WINDOW = 300        # ...within 5 minutes and its voices are rested (default voice) until they age out
 
+# TextAloud lets other programs speak through it for 31 days, counted from the first time a program uses it on that
+# PC. After that every line is refused with "Your TextAloud API Trial period has expired" - TextAloud itself keeps
+# working. Trying again won't change that, so its voices are paused and the user is told once whom to ask.
+TRIAL_TEXT = 'api trial period'
+SUPPORT = 'support@nextup.com'
+TRIAL_MESSAGE = ("TextAloud's 31-day trial for other programs has ended on this PC, so TextAloud voices are said in "
+                 "the default voice (TextAloud itself still works). NextUp no longer sells this connection, but "
+                 f"NextUp support ({SUPPORT}) may be able to help with your copy. Afterwards click Find Voices on the "
+                 "TextAloud tab, or restart TF2Speech.")
+
 
 try:
     import ctypes
@@ -116,6 +126,11 @@ def _running_on_normal_desktop():
 
 class TextAloudFailed(Exception):
     pass
+
+
+def trial_ended(error):
+    """True if TextAloud refused because its trial for other programs has run out"""
+    return TRIAL_TEXT in str(error).lower()
 
 
 def clean_text(text):
@@ -367,10 +382,15 @@ class TextAloudVoices:
         self.last_used = time.time()
         self.failures = []                # times of recent crashes/hangs
         self._watcher = None
+        self.trial_over = False           # TextAloud refused: its trial for other programs has ended
+        self.on_trial_over = None         # called once (from the speech thread) when that happens
 
     # ------------------------------------------------------------------ health
     def available(self):
-        """False while its voices are rested after repeated failures"""
+        """False while its voices are rested after repeated failures, or paused because TextAloud's trial for
+        other programs has ended"""
+        if self.trial_over:
+            return False
         cutoff = time.time() - FAILURE_WINDOW
         self.failures = [t for t in self.failures if t > cutoff]
         return len(self.failures) < FAILURE_LIMIT
@@ -381,6 +401,18 @@ class TextAloudVoices:
         if not self.available():
             logger.error(f"TextAloud failed {FAILURE_LIMIT} times in {FAILURE_WINDOW // 60} minutes - "
                          f"using the default voice instead for a while")
+
+    def _trial_over(self, error):
+        """TextAloud refused for good: pause its voices (until Find Voices or a restart) and say so once"""
+        first = not self.trial_over
+        self.trial_over = True
+        if first:
+            logger.error(f"TextAloud: {TRIAL_MESSAGE} TextAloud said: {error}")
+            if self.on_trial_over:
+                try:
+                    self.on_trial_over()
+                except Exception as e:
+                    logger.debug(f"Could not show the TextAloud notice: {e}")
 
     def _close_crashed(self, titles):
         logger.error(f"TextAloud crashed ({', '.join(titles)}) - closing it")
@@ -566,6 +598,11 @@ class TextAloudVoices:
                 if attempt == 2 or not self.available() or (should_stop and should_stop()):
                     return False
                 logger.info("Trying that line again with a fresh TextAloud")
+            except Exception as e:
+                if not trial_ended(e):
+                    raise
+                self._trial_over(e)
+                return False
             finally:
                 self.last_used = time.time()
         return False

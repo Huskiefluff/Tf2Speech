@@ -107,6 +107,9 @@ DEFAULTS = {
     'request_approval': False,    # requests wait in the Requests tab until the DJ approves them
     'approval_admins_skip': True, # ...except admins' requests
     'scrobble': False,            # tell the Subsonic server what was played (play counts)
+    'vote_skip': False,           # chat !skip: enough different players' votes skip the current song
+    'vote_skip_votes': 3,         # ...how many different players (an admin's !skip always skips at once)
+    'vote_skip_requester': True,  # the player who requested the song can skip it alone
 }
 
 # Age-restricted videos only play for a signed-in YouTube account; the DJ deliberately never uses anyone's login,
@@ -285,6 +288,7 @@ class DJEngine:
         self._load_subsonic()
 
         self._play_next_track = None   # "Play Now" bypasses shuffle
+        self._skip_votes = None        # (the track being voted on, {player names}) - for chat !skip
         self._new_track = False        # announce "now playing" once per track, not after seeks
         self._command = None           # skip | stop | seek | prev | shutdown, picked up by the player thread
         self._seek_to = 0.0
@@ -544,6 +548,47 @@ class DJEngine:
     def stop(self):
         if self.state != 'stopped':
             self._send('stop')
+
+    def votes_needed(self):
+        try:
+            return max(1, min(20, int(self.get('vote_skip_votes'))))
+        except (TypeError, ValueError):
+            return DEFAULTS['vote_skip_votes']
+
+    def vote_skip(self, username, is_admin):
+        """Chat '!skip'. Returns (outcome, votes, needed):
+        'skipped'  the song is skipped - an admin, the player who requested it, or the last vote needed
+        'counted'  a new vote, not enough yet
+        'again'    this player already voted for this song
+        'off'      vote skipping is switched off (and the player isn't an admin)
+        'nothing'  no song is playing
+        Votes belong to one song: they start over when the next one plays."""
+        needed = self.votes_needed()
+        with self._lock:
+            track = self.current
+            if self.state == 'stopped' or track is None:
+                return 'nothing', 0, needed
+            if not is_admin and not self.get('vote_skip'):
+                return 'off', 0, needed
+            if self._skip_votes is None or self._skip_votes[0] is not track:
+                self._skip_votes = (track, set())
+            voters = self._skip_votes[1]
+            requester = (track.get('requested_by') or '').lower()
+            alone = is_admin or (self.get('vote_skip_requester') and requester and requester == username.lower())
+            if not alone:
+                if username.lower() in voters:
+                    return 'again', len(voters), needed
+                voters.add(username.lower())
+                if len(voters) < needed:
+                    logger.info(f"DJ: skip vote {len(voters)} of {needed}")
+                    return 'counted', len(voters), needed
+            votes = len(voters)
+            self._skip_votes = None
+        why = "an admin" if is_admin else ("the player who requested it" if alone else f"{votes} votes")
+        logger.info(f"DJ: song skipped from chat ({why})")
+        self.status = f"Skipped from chat ({why})"
+        self.skip()
+        return 'skipped', votes, needed
 
     def seek(self, seconds):
         if self.state != 'stopped' and self.current:
@@ -1720,6 +1765,23 @@ class DJWindow:
         limit_box.pack(side=tk.LEFT, padx=2)
         limit_box.bind('<FocusOut>', lambda ev: self._save_request_limit())
         ttk.Label(approval_row, text="(0 = no limit; admins aren't limited)", style='Hint.TLabel').pack(side=tk.LEFT)
+        vote_row = ttk.Frame(frame)
+        vote_row.pack(fill=tk.X, padx=6, pady=2)
+        self.vote_skip_var = tk.BooleanVar(value=e.get('vote_skip'))
+        ttk.Checkbutton(vote_row, text="Players can vote to skip a song (!skip)", variable=self.vote_skip_var,
+                        command=lambda: e.set('vote_skip', self.vote_skip_var.get())).pack(side=tk.LEFT)
+        ttk.Label(vote_row, text="Votes needed").pack(side=tk.LEFT, padx=(12, 2))
+        self.vote_skip_votes_var = tk.StringVar(value=str(e.votes_needed()))
+        votes_box = ttk.Spinbox(vote_row, from_=1, to=20, width=4, textvariable=self.vote_skip_votes_var,
+                                command=self._save_vote_skip_votes)
+        votes_box.pack(side=tk.LEFT, padx=2)
+        votes_box.bind('<FocusOut>', lambda ev: self._save_vote_skip_votes())
+        self.vote_skip_requester_var = tk.BooleanVar(value=e.get('vote_skip_requester'))
+        ttk.Checkbutton(vote_row, text="whoever requested the song can skip it alone",
+                        variable=self.vote_skip_requester_var,
+                        command=lambda: e.set('vote_skip_requester', self.vote_skip_requester_var.get())
+                        ).pack(side=tk.LEFT, padx=12)
+        ttk.Label(vote_row, text="(admins' !skip always skips)", style='Hint.TLabel').pack(side=tk.LEFT)
         self.scrobble_var = tk.BooleanVar(value=e.get('scrobble'))
         ttk.Checkbutton(row, text="Tell my music server what was played (scrobble)", variable=self.scrobble_var,
                         command=lambda: e.set('scrobble', self.scrobble_var.get())).pack(side=tk.LEFT, padx=(16, 0))
@@ -1781,6 +1843,13 @@ class DJWindow:
             self.engine.set('request_limit', max(0, min(20, int(self.request_limit_var.get()))))
         except ValueError:
             self.request_limit_var.set(str(self.engine.get('request_limit')))
+
+    def _save_vote_skip_votes(self):
+        try:
+            self.engine.set('vote_skip_votes', max(1, min(20, int(self.vote_skip_votes_var.get()))))
+        except ValueError:
+            pass
+        self.vote_skip_votes_var.set(str(self.engine.votes_needed()))
 
     def _save_max_len(self):
         try:

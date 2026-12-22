@@ -284,6 +284,8 @@ DEFAULT_ANNOUNCEMENTS = {
     'REQUEST DENIED': "your request was denied, {reason}",     # {reason} = e.g. "it's too long..."
     'REQUEST PENDING': "requested {title}, waiting for approval",
     'REQUEST APPROVED': "your request was approved, {title}",
+    'SKIP VOTE': "voted to skip, {votes} of {needed}",       # spoken as "<name> voted to skip, 2 of 3"
+    'SONG SKIPPED': "song skipped",
 }
 
 # Games every config starts with; any others are added by the user in Settings
@@ -626,6 +628,9 @@ class TTSReplicaWASAPI:
                           if TEXTALOUD_AVAILABLE else None)
         self.textaloud_enabled = bool(self.config.get('textaloud_enabled', True))
         self.textaloud_volume = float(self.config.get('textaloud_volume', 1.0))
+        if self.textaloud:
+            # TextAloud's 31-day trial for other programs has ended: say so once in the window (never a pop-up)
+            self.textaloud.on_trial_over = lambda: self.run_on_gui(self.show_textaloud_trial_notice)
         # Free Piper voices and the Windows-voices undo file live in the "voices" folder next to the TTS
         self.voices_dir = Path(self.config.get('voices_dir') or self.get_config_path().parent / 'voices')
         self.piper = voice_installer.PiperVoices(self.voices_dir) if VOICES_AVAILABLE else None
@@ -2633,6 +2638,12 @@ class TTSReplicaWASAPI:
         ttk.Label(tab, wraplength=900, justify=tk.LEFT, text=(
             "Give players these voices like any other: add a voice command for it (Voice Commands tab), set it as "
             "someone's User Voice, the Default Voice, or the DJ voice.")).pack(anchor=tk.W, padx=10, pady=(15, 5))
+        ttk.Label(tab, wraplength=900, justify=tk.LEFT, text=(
+            "TextAloud lets other programs use its voices for 31 days, counted from the first time a program uses "
+            "it on this PC. After that it refuses, and its voices are said in the Default Voice - TF2Speech says so "
+            "in the chat box and here. NextUp no longer sells this connection, but NextUp support "
+            "(support@nextup.com) may be able to help with your copy; afterwards click Find Voices.")
+                  ).pack(anchor=tk.W, padx=10, pady=(5, 5))
 
     def save_textaloud_idle(self):
         try:
@@ -3678,6 +3689,8 @@ Spam guard: the same message repeated (or a burst of messages) mutes that player
 MUSIC - the DJ button
   !sr song name or YouTube link	request a song (off / admins / everyone - DJ window, Options)
   !skipsong	skip the current song (admin)
+  !skip	vote to skip the current song (when voting is on - DJ window, Options; an admin's !skip,
+	or the player who requested the song, skips it at once)
   !approve / !deny	handle the oldest request waiting for your OK (admin, if approval is on)
 DJ window keys: Space play/pause, Ctrl+Right next, Ctrl+Left previous, Ctrl+S stop, Delete remove,
 Ctrl+Up / Ctrl+Down move a song, Ctrl+O add files, Ctrl+F search.
@@ -4081,6 +4094,30 @@ OTHER
         # requests, soundboard. It comes after the admin commands so a muted admin can still !stop / !unmute.
         if self.is_muted(msg['username']):
             logger.info(f"Muted user {msg['username']} tried to speak")
+            return
+
+        # DJ: "!skip" is a vote to skip the current song (when voting is on in the DJ window). An admin's !skip,
+        # or the player who requested the song, skips it at once. Blocked and muted players never get here.
+        if self.dj and lowered.strip() == '!skip':
+            username = msg['username']
+            is_admin = username in admins
+            if self.private_mode_var.get() and not is_admin:
+                return
+            outcome, votes, needed = self.dj.vote_skip(username, is_admin)
+            if outcome in ('off', 'nothing', 'again'):
+                logger.info(f"!skip from {username}: {outcome}")
+                return
+            text = (f"{username} skipped the song" if outcome == 'skipped' and votes < needed
+                    else "Song skipped by vote" if outcome == 'skipped'
+                    else f"{username} voted to skip ({votes} of {needed})")
+            self.run_on_gui(lambda: (self.chat_display.insert(tk.END, f"[DJ] {text}\n"),
+                                     self.chat_display.see(tk.END)))
+            if self.is_running:
+                if outcome == 'skipped':
+                    self.queue_announcement_next('SONG SKIPPED', voice=self.dj_voice())
+                else:
+                    self.queue_announcement_next('SKIP VOTE', username=username,
+                                                 fill={'votes': votes, 'needed': needed}, voice=self.dj_voice())
             return
 
         # DJ: "!sr <YouTube link or song name>" requests a song (when requests are on in the DJ window).
@@ -4848,8 +4885,23 @@ OTHER
             return "TextAloud isn't installed"
         if not self.textaloud_enabled:
             return "Off"
+        if getattr(self.textaloud, 'trial_over', False):
+            return ("Paused: TextAloud's trial for other programs has ended - contact support@nextup.com, "
+                    "then click Find Voices")
         voices = self.config.get('textaloud_voices', [])
         return ", ".join(voices) if voices else "No extra voices found yet - click Find Voices"
+
+    def show_textaloud_trial_notice(self):
+        """TextAloud refused because its 31-day trial for other programs has ended: one line in the chat box and
+        the TextAloud tab - never a pop-up, so it can't pull anyone out of a game"""
+        from textaloud_voice import TRIAL_MESSAGE
+        try:
+            self.chat_display.insert(tk.END, "[TextAloud] " + TRIAL_MESSAGE + "\n")
+            self.chat_display.see(tk.END)
+        except Exception:
+            pass
+        if hasattr(self, 'textaloud_status_label'):
+            self.textaloud_status_label.config(text=self.textaloud_status_text())
 
     def refresh_textaloud_voices(self, from_button=False):
         """Ask TextAloud which voices it has - in the background, since starting TextAloud takes a few seconds"""
@@ -4859,6 +4911,8 @@ OTHER
             return
         if hasattr(self, 'textaloud_status_label'):
             self.textaloud_status_label.config(text="Asking TextAloud...")
+        if from_button:
+            self.textaloud.trial_over = False  # try its voices again (for example after NextUp has helped)
         windows = [v.name for v in (self.voices or [])]
 
         def work():
@@ -6517,7 +6571,9 @@ OTHER
             ("SONG REQUESTED", DEFAULT_ANNOUNCEMENTS['SONG REQUESTED']),
             ("REQUEST DENIED", DEFAULT_ANNOUNCEMENTS['REQUEST DENIED']),
             ("REQUEST PENDING", DEFAULT_ANNOUNCEMENTS['REQUEST PENDING']),
-            ("REQUEST APPROVED", DEFAULT_ANNOUNCEMENTS['REQUEST APPROVED'])
+            ("REQUEST APPROVED", DEFAULT_ANNOUNCEMENTS['REQUEST APPROVED']),
+            ("SKIP VOTE", DEFAULT_ANNOUNCEMENTS['SKIP VOTE']),
+            ("SONG SKIPPED", DEFAULT_ANNOUNCEMENTS['SONG SKIPPED'])
         ]
         
         self.announcement_vars = {}

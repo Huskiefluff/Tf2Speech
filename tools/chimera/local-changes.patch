@@ -1,8 +1,40 @@
 diff --git a/crates/chimera-cli/src/calibrate.rs b/crates/chimera-cli/src/calibrate.rs
-index d93ee5e..3787b68 100644
+index d93ee5e..85baa77 100644
 --- a/crates/chimera-cli/src/calibrate.rs
 +++ b/crates/chimera-cli/src/calibrate.rs
-@@ -395,6 +395,33 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
+@@ -11,7 +11,7 @@ use chimera::anatomy::human::{
+ use chimera::math::{js_max, js_min, js_round, ln, pow};
+ use chimera::phonetics::inventory::consonants as inventory;
+ use chimera::phonetics::planner::VowelTable;
+-use chimera::phonetics::vowel_data::VOWELS;
++use chimera::phonetics::vowel_data::{VOWEL_VARIANTS, VOWELS};
+ use chimera::util::optimize::{NelderMeadOpts, nelder_mead};
+ use chimera::voice::human_airway::HumanAirway;
+ 
+@@ -89,6 +89,12 @@ fn apical(ipa: &str, bname: &str, i_lips: Option<[f64; 3]>) -> Option<Apical> {
+ fn start_from(ipa: &str, body: &str) -> Option<(&'static str, &'static str)> {
+     match (ipa, body) {
+         ("u̠", "female") => Some(("male", "u̠")),
++        // side experiment: a variant starts from its vowel's own solution in the same body, and its priors
++        // centre there, so it is that vowel moved - not another posture with the same resonances
++        (v, b) if v.contains('@') => {
++            let base = VOWELS.iter().find(|x| v.split('@').next() == Some(x.ipa))?.ipa;
++            Some((BODIES.iter().find(|(n, _)| *n == b)?.0, base))
++        }
+         _ => None,
+     }
+ }
+@@ -191,7 +197,8 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
+         };
+         // [i]'s lips (aperture, protrusion, width) once calibrated, for the apical vowels
+         let mut i_lips: Option<[f64; 3]> = None;
+-        for vw in VOWELS {
++        // side experiment: the variants ("ɪ@1") are fitted after the vowels themselves
++        for vw in VOWELS.iter().chain(VOWEL_VARIANTS.iter()) {
+             if missing_only && table.iter().any(|(k, _)| k == vw.ipa) {
+                 // an [i] kept from the file still gives the apical vowels its lips: without them
+                 // a missing ɿ or ʅ was fitted unpinned, with no word of it
+@@ -395,6 +402,33 @@ pub fn vowels(a: &[String]) -> Result<(), String> {
      Ok(())
  }
  
@@ -36,7 +68,7 @@ index d93ee5e..3787b68 100644
  /// The main coordinate of each fricative set so the constriction area matches its target
  /// (adult-male target × body scale²) in an /a/-like context: bisection on the monotonic contact
  /// model. Reads the vowel table (its /ɑ/) from disk. `calibrate consonants [--out file]`
-@@ -417,8 +444,11 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
+@@ -417,8 +451,11 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
                  continue;
              }
              let target = area * body.scale * body.scale;
@@ -49,7 +81,7 @@ index d93ee5e..3787b68 100644
                  a.set(key, v);
                  air.apply(&a, 0.0);
                  let mut m = f64::INFINITY;
-@@ -430,7 +460,7 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
+@@ -430,7 +467,7 @@ pub fn consonants(a: &[String]) -> Result<(), String> {
                  m
              };
              // search direction: area decreases as the coordinate moves toward closure
@@ -132,7 +164,7 @@ index a5ca6d5..a71aa00 100644
      let aligned = format!("{dir}/aligned");
      let mut dict: BTreeMap<String, String> = BTreeMap::new();
 diff --git a/crates/chimera-cli/src/main.rs b/crates/chimera-cli/src/main.rs
-index 6d647f5..83751dd 100644
+index 237a5a8..704266a 100644
 --- a/crates/chimera-cli/src/main.rs
 +++ b/crates/chimera-cli/src/main.rs
 @@ -19,6 +19,8 @@ usage: chimera <command> [args] [--float]
@@ -142,17 +174,17 @@ index 6d647f5..83751dd 100644
 +  render say     <in.json> <out>  (local: {\"text\"|\"ipa\", \"body\", \"f0\", \"rate\", \"accent\", \"source\", \"hold\"})
 +  known          <word>...  (local: which words the dictionary has, as a JSON list)
    render turkish <out> [\"Türkçe metin.\"] [male|female|child]
-   render song    [outdir] [male|female|child]
-   render notes   <in.json> <out> [male|female|child] [--artic tracks.json] [--tele voice.tele]
-@@ -26,6 +28,7 @@ usage: chimera <command> [args] [--float]
+   render mandarin <out> [\"你好。\"] [male|female|child]
+   render spanish <out> [\"Texto español.\"] [male|female|child] [--dialect neutro|rioplatense|castellano]
+@@ -30,6 +32,7 @@ usage: chimera <command> [args] [--float]
                   --artic also writes the articulators at 100 Hz)
    render beatbox [outdir] [preset name | pattern] [male|female|child] [bpm] [bars]
    render creature [creatureId] [outdir]
 +  render creature-notes <creatureId> <in.json> <out>  (local: a creature played as a synth)
    render vowels  [male|female|child] [out]
-   syllables      \"lyrics\" [en|tr]  (what the language front ends read: one JSON syllable per sung
-                  note; tr reads Latin script as Turkish)
-@@ -61,19 +64,40 @@ impl Ctx {
+   syllables      \"lyrics\" [en|tr|es|fi] [--dialect neutro|rioplatense|castellano]
+                  (what the language front ends read: one JSON syllable per sung
+@@ -66,19 +69,40 @@ impl Ctx {
      }
  }
  
@@ -200,29 +232,32 @@ index 6d647f5..83751dd 100644
          "male" => Ok(BodyMix::new(0.0, 0.0)),
          "female" => Ok(BodyMix::new(1.0, 0.0)),
          "child" => Ok(BodyMix::new(0.0, 1.0)),
-@@ -107,9 +131,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
+@@ -112,12 +136,14 @@ fn run(args: Vec<String>) -> Result<(), String> {
              match *kind {
                  "speech" => render::speech(&ctx, rest),
                  "text" => render::text(&ctx, rest),
 +                "say" => render::say_json(&ctx, rest),
                  "turkish" => render::turkish(&ctx, rest),
+                 "mandarin" => render::mandarin(&ctx, rest),
+                 "spanish" => render::spanish(&ctx, rest),
+                 "finnish" => render::finnish(&ctx, rest),
                  "song" => render::song(&ctx, rest),
                  "notes" => render::notes(&ctx, rest),
 +                "creature-notes" => render::creature_notes(&ctx, rest),
                  "beatbox" => render::beatbox(&ctx, rest),
                  "creature" => render::creature(&ctx, rest),
                  "vowels" => render::vowels(&ctx, rest),
-@@ -119,6 +145,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
+@@ -127,6 +153,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
          ["compare", "csd", ..] => compare::csd(&ctx, &args[2..]),
          ["compare", "tsp", ..] => compare::tsp::run(&ctx, &args[2..]),
          ["diagnose", ..] => diagnose::run(&ctx, &args[1..]),
 +        ["known", ..] => render::known(&args[1..]),
-         ["syllables", text] => {
+         ["syllables", text, ..] => {
              let lang = match args.get(2).map(String::as_str) {
-                 None | Some("en") => Lang::En,
-@@ -127,8 +154,55 @@ fn run(args: Vec<String>) -> Result<(), String> {
+                 None => Lang::En,
+@@ -152,8 +179,56 @@ fn run(args: Vec<String>) -> Result<(), String> {
              };
-             render::sung_lyrics(text, lang).and_then(|s| serde_json::to_string(&s).map_err(|e| e.to_string())).map(|j| println!("{j}"))
+             render::sung_lyrics_dialect(text, lang, dialect).and_then(|s| serde_json::to_string(&s).map_err(|e| e.to_string())).map(|j| println!("{j}"))
          }
 +        // side engine: the sounds the English speech front end chooses, one line per word ("word<TAB>ipa stress ...")
 +        ["phones", text, ..] => {
@@ -259,7 +294,8 @@ index 6d647f5..83751dd 100644
 +            // a fifth argument: a file for the articulators, 500 times a second ({"rate", "keys", "frames"})
 +            let s = if let Some(path) = args.get(4) {
 +                let (s, frames) = render::say_tracked(&g, text, arg(&args, 2, "male"), 500)?;
-+                let j = serde_json::json!({"rate": 500, "keys": chimera::anatomy::human::ArticKey::NAMES, "frames": frames});
++                let keys: Vec<&str> = chimera::anatomy::human::ArticKey::NAMES.iter().copied().chain(render::PROBE_KEYS).collect();
++                let j = serde_json::json!({"rate": 500, "keys": keys, "frames": frames});
 +                std::fs::write(path, j.to_string()).map_err(|e| format!("{path}: {e}"))?;
 +                s
 +            } else {
@@ -277,7 +313,7 @@ index 6d647f5..83751dd 100644
              println!("{USAGE}");
              Ok(())
 diff --git a/crates/chimera-cli/src/render.rs b/crates/chimera-cli/src/render.rs
-index 22e9024..7a69334 100644
+index 6a725e3..0f60223 100644
 --- a/crates/chimera-cli/src/render.rs
 +++ b/crates/chimera-cli/src/render.rs
 @@ -1,7 +1,7 @@
@@ -290,7 +326,7 @@ index 22e9024..7a69334 100644
  use chimera::anatomy::human::{ArticKey, BodyMix, N_ARTIC};
  use chimera::analysis::pitch::{YinOpts, yin_pitch};
 @@ -15,8 +15,10 @@ use chimera::phonetics::beatbox::{BEAT_PRESETS, BEAT_SOUNDS, BeatStep, beat_read
- use chimera::phonetics::english::{EnglishG2P, Phrase};
+ use chimera::phonetics::english::EnglishG2P;
  use chimera::phonetics::ipa::{skipped_ipa, tokenize_ipa};
  use chimera::phonetics::planner::{
 -    PhraseInput, PlanOptions, plan_phrases, plan_utterance, vowel_table,
@@ -301,7 +337,7 @@ index 22e9024..7a69334 100644
  use chimera::phonetics::sing::{
      LegatoFrom, NoteOnOptions, SongOptions, SungNote, midi_to_hz, plan_note_off, plan_note_on,
      plan_song,
-@@ -37,10 +39,14 @@ fn render_blocks(v: &mut HumanVoice, out: &mut [f32]) {
+@@ -39,10 +41,14 @@ fn render_blocks(v: &mut HumanVoice, out: &mut [f32]) {
      }
  }
  
@@ -318,7 +354,7 @@ index 22e9024..7a69334 100644
      let mut text = String::new();
      flate2::read::GzDecoder::new(&gz[..])
          .read_to_string(&mut text)
-@@ -52,8 +58,8 @@ pub fn g2p() -> Result<EnglishG2P, String> {
+@@ -54,8 +60,8 @@ pub fn g2p() -> Result<EnglishG2P, String> {
  
  /// The Mandarin front end's lexicon (public/data/mandarin.txt.gz, from tools/build-mandarin.ts).
  pub fn zh() -> Result<MandarinLexicon, String> {
@@ -329,7 +365,7 @@ index 22e9024..7a69334 100644
      let mut text = String::new();
      flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).map_err(|e| format!("{path}: {e}"))?;
      let mut l = MandarinLexicon::new();
-@@ -248,6 +254,31 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Res
+@@ -260,6 +266,64 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool, lang:
      Ok(Spoken { out, plan, shown: shown.join(" | ") })
  }
  
@@ -346,7 +382,11 @@ index 22e9024..7a69334 100644
 +    let total = js_round(FS * (plan.end + 0.3)) as usize;
 +    let mut out = vec![0f32; total];
 +    let hop = (FS as usize / hz).max(1);
-+    let frame = |v: &HumanVoice| -> Vec<f64> { ArticKey::ALL.iter().map(|k| js_round(v.artic.x.get(*k) * 1e4) / 1e4).collect() };
++    let frame = |v: &HumanVoice| -> Vec<f64> {
++        let mut f: Vec<f64> = ArticKey::ALL.iter().map(|k| js_round(v.artic.x.get(*k) * 1e4) / 1e4).collect();
++        f.extend(probe(v));
++        f
++    };
 +    let mut frames = vec![frame(&voice)];
 +    let mut pos = 0usize;
 +    while pos < total {
@@ -358,10 +398,39 @@ index 22e9024..7a69334 100644
 +    Ok((Spoken { out, plan, shown: String::new() }, frames))
 +}
 +
++/// side: names of what `probe` appends to a tracked frame
++pub const PROBE_KEYS: [&str; 8] = ["orMin", "orMinCm", "phMin", "pOral", "pSub", "glot", "noise", "uConstr"];
++
++/// side: what the airway is doing right now (see PROBE_KEYS; pressures in cmH2O, areas in cm2, flow in cm3/s)
++fn probe(v: &HumanVoice) -> [f64; 8] {
++    let a = &v.airway;
++    let (mut or_min, mut or_i) = (f64::INFINITY, 0usize);
++    for (i, x) in a.or_areas.iter().enumerate() {
++        if *x < or_min {
++            or_min = *x;
++            or_i = i;
++        }
++    }
++    let ph_min = a.ph_areas.iter().cloned().fold(f64::INFINITY, f64::min);
++    let behind = a.oral.node(or_i.saturating_sub(3));
++    let noise = a.net.noise_sources().iter().map(|s| s.level).fold(0.0, f64::max);
++    let r = |x: f64| js_round(x * 1e4) / 1e4;
++    [
++        r(or_min),
++        r((or_i as f64 + 0.5) * a.or_len / a.n_or as f64),
++        r(ph_min),
++        r(a.net.p[behind] / 980.665),
++        r(a.net.p[a.trachea.last_node()] / 980.665),
++        r(v.glottis.area),
++        r(noise),
++        r(a.net.u[a.oral.branch(or_i.min(a.n_or.saturating_sub(2)))]),
++    ]
++}
++
  /// English text through G2P and the phrase planner. `render text <out> ["Text."] [body]`
  pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
      let name = arg(a, 0, "out/text");
-@@ -600,13 +631,27 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+@@ -652,13 +716,27 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
      let beat = 60.0 / bpm;
      let mut v = HumanVoice::new(FS, b, 2);
      let first = raw.iter().find(|n| n[0] > 0.0).ok_or("no notes")?;
@@ -393,7 +462,7 @@ index 22e9024..7a69334 100644
      let (mut t, mut k, mut end) = (t0, 0usize, 0.0f64);
      let mut phrase: Vec<SungNote> = Vec::new();
      let mut start = t;
-@@ -614,7 +659,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+@@ -666,7 +744,7 @@ pub fn notes(ctx: &Ctx, a: &[String]) -> Result<(), String> {
          if phrase.is_empty() {
              return;
          }
@@ -402,7 +471,7 @@ index 22e9024..7a69334 100644
          v.schedule(&plan.gestures);
          *end = js_max(*end, plan.end);
          phrase.clear();
-@@ -982,3 +1027,276 @@ mod tests {
+@@ -1110,3 +1188,276 @@ mod tests {
          }
      }
  }
@@ -679,13 +748,239 @@ index 22e9024..7a69334 100644
 +    println!("{{\"seconds\": {}, \"peak\": {}}}", fixed(total as f64 / FS, 3), fixed(peak(&out), 3));
 +    Ok(())
 +}
+diff --git a/crates/chimera-wasm/src/lib.rs b/crates/chimera-wasm/src/lib.rs
+index b44b76b..f5542c4 100644
+--- a/crates/chimera-wasm/src/lib.rs
++++ b/crates/chimera-wasm/src/lib.rs
+@@ -275,6 +275,8 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
+         drift: opt(v[9]),
+         voiced: opt(v[10]).map(|x| x != 0.0),
+         brightness: opt(v[11]),
++        // side engine: a voice's own rounding of the glottal pulse (TF2Speech's voices); the page never sets it
++        round_hz: None,
+     };
+     h.engine.set_source(&p);
+ }
+diff --git a/crates/chimera/src/airway/network.rs b/crates/chimera/src/airway/network.rs
+index e8cc693..d5a91c1 100644
+--- a/crates/chimera/src/airway/network.rs
++++ b/crates/chimera/src/airway/network.rs
+@@ -211,6 +211,8 @@ pub struct NoiseSource {
+     lp2: f64,
+     lp_coef: f64,
+     hp_coef: f64,
++    /// side experiment: the smoothed amplitude (NOISE_AMP_HZ)
++    amp_s: f64,
+     /// last amplitude (telemetry)
+     pub level: f64,
+ }
+@@ -280,6 +282,18 @@ pub struct AirwayNetwork {
+     wall_m: Vec<f64>,
+     wall_r: Vec<f64>,
+     wall_k: Vec<f64>,
++    /// side experiment: the share of its stiffness a node's wall keeps when the walls are lax (1 = no change)
++    wall_lax: Vec<f64>,
++    /// side experiment: 1 = the walls are tense (their stiffness as built), 0 = lax
++    wall_tense: f64,
++    /// side experiment (WALL_TENSE_RAMP): where the tenseness is heading, its step per sample, the samples left
++    wall_tense_target: f64,
++    wall_tense_step: f64,
++    wall_tense_left: usize,
++    wall_tense_ramp: Option<bool>,
++    /// side experiment (WALL_KEEP_FORCE): each wall's stiffness at the last step, and the knob read once
++    wall_k_last: Vec<f64>,
++    wall_keep_force: Option<bool>,
+     /// perimeter factor·2√π (multiply by √A·Δ for wall area)
+     wall_perim: Vec<f64>,
+     wall_rad: Vec<f64>,
+@@ -339,6 +353,10 @@ pub struct AirwayNetwork {
+     pub viscous_omega: f64,
+     /// scale on turbulence noise gain
+     pub noise_scale: f64,
++    /// side experiment: NOISE_AMP_HZ, read at the first noise step
++    noise_amp_hz: Option<f64>,
++    /// side experiment: AMIN_LEN (cm), read at the first step
++    amin_len: Option<f64>,
+     /// last output sample (radiated pressure derivative)
+     pub out: f64,
+ }
+@@ -391,6 +409,14 @@ impl AirwayNetwork {
+             wall_m: Vec::new(),
+             wall_r: Vec::new(),
+             wall_k: Vec::new(),
++            wall_lax: Vec::new(),
++            wall_tense: 1.0,
++            wall_k_last: Vec::new(),
++            wall_keep_force: None,
++            wall_tense_target: 1.0,
++            wall_tense_step: 0.0,
++            wall_tense_left: 0,
++            wall_tense_ramp: None,
+             wall_perim: Vec::new(),
+             wall_rad: Vec::new(),
+             has_wall: Vec::new(),
+@@ -433,6 +459,8 @@ impl AirwayNetwork {
+             viscous_scale: 1.0,
+             viscous_omega: 2.0 * PI * 700.0,
+             noise_scale: 1.0,
++            noise_amp_hz: None,
++            amin_len: None,
+             out: 0.0,
+         }
+     }
+@@ -524,6 +552,8 @@ impl AirwayNetwork {
+         self.wall_m = zf(n);
+         self.wall_r = zf(n);
+         self.wall_k = zf(n);
++        self.wall_lax = vec![1.0; n];
++        self.wall_k_last = zf(n);
+         self.wall_perim = zf(n);
+         self.wall_rad = zf(n);
+         self.has_wall = vec![false; n];
+@@ -708,6 +738,8 @@ impl AirwayNetwork {
+     pub fn begin_block(&mut self, samples: usize) {
+         let inv = 1.0 / js_max(1.0, samples as f64);
+         let mut max_p = 0.0;
++        self.wall_tense_step = (self.wall_tense_target - self.wall_tense) * inv;
++        self.wall_tense_left = samples;
+         for k in 0..self.n_nodes {
+             self.area_step[k] = (self.area_target[k] - self.area[k]) * inv;
+             self.amin_step[k] = (self.amin_target[k] - self.amin[k]) * inv;
+@@ -782,6 +814,23 @@ impl AirwayNetwork {
+ 
+     /// Replace the set of turbulence noise sources (called at control rate). Filter states of
+     /// sources whose (src, fwd) pair persists are kept, to avoid clicks.
++    /// side experiment: the walls of tube `t` keep this share of their stiffness when lax (after `finalize`)
++    pub fn set_tube_wall_lax(&mut self, t: Tube, share: f64) {
++        for k in t.first..t.first + t.n {
++            self.wall_lax[k] = share;
++        }
++    }
++
++    /// side experiment: 1 = walls tense (their stiffness as built), 0 = lax
++    pub fn set_wall_tense(&mut self, tense: f64) {
++        if *self.wall_tense_ramp.get_or_insert_with(|| crate::side::on("WALL_TENSE_RAMP")) {
++            self.wall_tense_target = tense; // reached sample by sample over the next block (begin_block)
++        } else {
++            self.wall_tense = tense;
++            self.wall_tense_target = tense;
++        }
++    }
++
+     pub fn set_noise_sources(&mut self, list: &[NoiseSpec]) {
+         self.noise_next.clear();
+         for s in list {
+@@ -796,6 +845,7 @@ impl AirwayNetwork {
+                 lp2: prev.map_or(0.0, |p| p.lp2),
+                 lp_coef: 1.0 - exp((-2.0 * PI * s.lowpass_hz) / self.fs),
+                 hp_coef: exp((-2.0 * PI * s.highpass_hz) / self.fs),
++                amp_s: prev.map_or(0.0, |p| p.amp_s),
+                 level: 0.0,
+             });
+         }
+@@ -926,6 +976,7 @@ impl AirwayNetwork {
+         let half_rho = 0.5 * RHO;
+         let enable_energy_safe = self.energy_safe;
+         let symmetric = self.symmetric_kinetic;
++        let amin_len = *self.amin_len.get_or_insert_with(|| crate::side::x("AMIN_LEN", 0.0));
+         {
+             // the arrays the branch loop reads, borrowed once (checked indexing costs nothing
+             // measurable here, against get_unchecked)
+@@ -966,7 +1017,16 @@ impl AirwayNetwork {
+                     }
+                     let ia = inv_a[a];
+                     let ib = inv_a[b];
+-                    l = half_rho * (half_l[a] + half_l[b]);
++                    // side experiment (AMIN_LEN): the inertance of the narrowest point itself, over what the sections' mean
++                    // areas already give
++                    let narrow = if amin_len > 0.0 {
++                        let wide = if aa < ab { aa } else { ab };
++                        let extra = 1.0 / a_eff - 1.0 / wide;
++                        if extra > 0.0 { RHO * amin_len * extra } else { 0.0 }
++                    } else {
++                        0.0
++                    };
++                    l = half_rho * (half_l[a] + half_l[b]) + narrow;
+                     // viscous: R = S·l/A² · sqrt(ρμω/2) with S = perimeter of each half-section
+                     r = 0.5 * visc * (half_r[a] + half_r[b]);
+                     // Borda–Carnot: the jet leaving the narrowest point of the upstream node expands into
+@@ -1051,14 +1111,29 @@ impl AirwayNetwork {
+         }
+ 
+         // 4) walls (velocity at half step from p(n), displacement integrates)
++        if self.wall_tense_left > 0 {
++            self.wall_tense += self.wall_tense_step;
++            self.wall_tense_left -= 1;
++        }
+         let mut wall_rad_sum = 0.0;
++        let keep_force = *self.wall_keep_force.get_or_insert_with(|| crate::side::on("WALL_KEEP_FORCE"));
+         for k in 0..n {
+             if !self.has_wall[k] {
+                 continue;
+             }
+             let m = self.wall_m[k];
+             let r = self.wall_r[k];
+-            let v = ((m * inv_t - 0.5 * r) * self.wall_v[k] + self.p[k] - self.wall_k[k] * self.wall_y[k]) / (m * inv_t + 0.5 * r);
++            let stiff = self.wall_k[k] * (self.wall_lax[k] + (1.0 - self.wall_lax[k]) * self.wall_tense);
++            // side experiment: a wall that changes stiffness keeps its spring force (its rest place moves instead);
++            // otherwise a wall bulged by a closure's pressure snaps the moment it turns tense - a click
++            if keep_force {
++                let last = self.wall_k_last[k];
++                if last > 0.0 && stiff > 0.0 && last != stiff {
++                    self.wall_y[k] *= last / stiff;
++                }
++                self.wall_k_last[k] = stiff;
++            }
++            let v = ((m * inv_t - 0.5 * r) * self.wall_v[k] + self.p[k] - stiff * self.wall_y[k]) / (m * inv_t + 0.5 * r);
+             self.wall_v[k] = v;
+             self.wall_y[k] += t * v;
+             let sa = if self.area[k] > min_a { self.sqrt_a[k] } else { sqrt(min_a) };
+@@ -1156,6 +1231,9 @@ impl AirwayNetwork {
+         // white noise power per Hz scales with fs: normalise to a 96 kHz reference
+         let scale = self.noise_scale * sqrt(96000.0 / self.fs);
+         let sat = 12000.0 * 12000.0 - RE_CRIT * RE_CRIT;
++        // side experiment: smooth the amplitude (see NoiseSource::amp_s); read once, the value never changes
++        let amp_hz = *self.noise_amp_hz.get_or_insert_with(|| crate::side::x("NOISE_AMP_HZ", 0.0));
++        let amp_coef = if amp_hz > 0.0 { 1.0 - exp((-2.0 * PI * amp_hz) / self.fs) } else { 1.0 };
+         for i in 0..self.noise.len() {
+             let s = &mut self.noise[i];
+             let a = self.branch_area[s.src];
+@@ -1175,6 +1253,8 @@ impl AirwayNetwork {
+             let hp_out = w - s.hp;
+             s.lp1 += s.lp_coef * (hp_out - s.lp1);
+             s.lp2 += s.lp_coef * (s.lp1 - s.lp2);
++            s.amp_s += amp_coef * (amp - s.amp_s);
++            let amp = s.amp_s;
+             s.level = amp;
+             if amp == 0.0 {
+                 continue;
+diff --git a/crates/chimera/src/anatomy/human.rs b/crates/chimera/src/anatomy/human.rs
+index 0ce85a5..1399a46 100644
+--- a/crates/chimera/src/anatomy/human.rs
++++ b/crates/chimera/src/anatomy/human.rs
+@@ -1068,7 +1068,14 @@ impl HumanVocalTract {
+                     if x > ll_edge.x {
+                         let face = js_min(ll_edge.y - (x - ll_edge.x) * 4.0 / 3.0, m.outer.y);
+                         let open = smoothstep(LAB_FRONT_OPENS, 1.0, lab) * smoothstep(0.0, LAB_FRONT_RAMP * k, x - ll_edge.x);
+-                        let y_in = lerp(face, m.outer.y - 3.5 * k, open);
++                        // side experiment: how deep the space in front of the tucked lip is (cm, before scale). 3.5 is the
++                        // old fallback floor, not a measure; that space rings near 6 kHz and gives /f v/ their colour
++                        // (real /f/: centre 4.5-4.9 kHz, flat; here 6.1 kHz and +6 dB above 4 kHz). LAB_FRONT_DEPTH sets it.
++                        // LAB_FRONT_CM gives it in cm NOT scaled with the body: the male and the female body both match
++                        // real speakers' /f/ at about 1.1 cm (fric_measure.py), so it is a size of its own
++                        let front_cm = crate::side::x("LAB_FRONT_CM", f64::NAN);
++                        let front_depth = if front_cm.is_nan() { crate::side::x("LAB_FRONT_DEPTH", 3.5) * k } else { front_cm };
++                        let y_in = lerp(face, m.outer.y - front_depth, open);
+                         m.inner = v(x, y_in);
+                         m.d = m.outer.y - y_in;
+                     }
 diff --git a/crates/chimera/src/baked_knobs.txt b/crates/chimera/src/baked_knobs.txt
 new file mode 100644
-index 0000000..d2bdb0d
+index 0000000..d5939be
 --- /dev/null
 +++ b/crates/chimera/src/baked_knobs.txt
 @@ -0,0 +1 @@
-+SH_LIPW=1.0,SH_PROT=0.2,SH_TTY_M=9.512,SH_TTY_F=9.521,SH_TTY_C=9.538,VL_END_WEAK=-0.015,F0_ACCENT=0.30,F0_DECL=0.18,F0_FINAL=0.76,SEAL_AFTER_L=1,W_LIPAP=0.060,W_PROT=1.638,W_LIPW=0.010,W_TBX=1.898,W_TBY=7.248,W_ROOT=0.900,W_SPEED=0.6,W_LEAD=0.02,W_LIPAP_C=0.120,W_PROT_C=1.789,W_LIPW_C=0.018,W_TBX_C=1.322,W_TBY_C=7.119,W_ROOT_C=1.300,OR=2,READINGS=1,STEMS=1,VL_WEAK_SIB=1,AFTER_TH_DELAY=0.03,L_TBX=2.068,L_TBY=6.4,L_ROOT=0.4,L_PROT=0.618,L_LIPW=0.244,L_JAW=0.223,L_TBX_C=1.674,L_TBY_C=7.201,L_ROOT_C=0.4,L_PROT_C=0.058,L_LIPW_C=0.100,L_JAW_C=0.200,L_BODY_STR=8,L_BODY_EARLY=0.03,L_BODY_LEAD=0.03,L_BODY_OUT=0.04
++SH_LIPW=1.0,SH_PROT=0.2,SH_TTY_M=9.512,SH_TTY_F=9.521,SH_TTY_C=9.538,VL_END_WEAK=-0.015,F0_ACCENT=0.30,F0_DECL=0.18,F0_FINAL=0.76,SEAL_AFTER_L=1,W_LIPAP=0.060,W_PROT=1.638,W_LIPW=0.010,W_TBX=1.898,W_TBY=7.248,W_ROOT=0.900,W_SPEED=0.6,W_LEAD=0.02,W_LIPAP_C=0.120,W_PROT_C=1.789,W_LIPW_C=0.018,W_TBX_C=1.322,W_TBY_C=7.119,W_ROOT_C=1.300,OR=2,READINGS=1,STEMS=1,VL_WEAK_SIB=1,AFTER_TH_DELAY=0.03,L_TBX=2.068,L_TBY=6.4,L_ROOT=0.4,L_PROT=0.618,L_LIPW=0.244,L_JAW=0.223,L_TBX_C=1.674,L_TBY_C=7.201,L_ROOT_C=0.4,L_PROT_C=0.058,L_LIPW_C=0.100,L_JAW_C=0.200,L_BODY_STR=8,L_BODY_EARLY=0.03,L_BODY_LEAD=0.03,L_BODY_OUT=0.04,R_TTX=5.313,R_TTY=9.272,R_CURL=1.041,R_PROT=0.800,R_LIPW=0.120,R_ROOT=-1.300,R_TBX=1.996,R_TBY=7.100,R_TTX_F=4.965,R_TTY_F=9.600,R_CURL_F=1.258,R_PROT_F=0.800,R_LIPW_F=0.120,R_ROOT_F=-1.300,R_TBX_F=1.902,R_TBY_F=7.100,R_TTX_C=5.273,R_TTY_C=9.600,R_CURL_C=1.300,R_PROT_C=0.800,R_LIPW_C=0.120,R_ROOT_C=-1.267,R_TBX_C=1.600,R_TBY_C=6.500,ASP_SON_MS=0.03,V_EARLY=0.03,AFTER_V_DELAY=0.03,AFTER_V_FRIC=0.03,WALL_LAX_K=39000,WALL_LAX_K_F=21000,WALL_LAX_K_C=21000,LAB_FRONT_CM=1.3,BEHIND_CLOSURE_DELAY=0.03,R_BODY_TB_STR_M=0.01,R_BODY_TB_STR_F=0.01,LABDENT_GAIN=4,LABDENT_GAIN_F=5.3,LABDENT_GAIN_C=4,WALL_TENSE_MS=10,F_FOLD_DELAY=0.03,F_SPEED=1.6,STOP_SQUEEZE=1,FLAP_LEAD=0.012,FLAP_OUT=0.012,FINAL_ASP=1,LABDENT_TOP_F=4000,LABDENT_TOP_C=4000,INIT_FRIC_EARLY=0.06,S_FOLD_DELAY=0.015,SH_FOLD_DELAY=0.015,STOP_SQUEEZE_FULL=3,WALL_TENSE_RAMP=1,T_GLOTTAL_H=1,STRONG_FORMS=1,AE_ALT_F=2,AE_ALT_C=2,IY_ALT_F=1,UW_ALT_F=1,ALT_GLIDES=1
 diff --git a/crates/chimera/src/creatures/voice.rs b/crates/chimera/src/creatures/voice.rs
 index d8a64c6..6c76a04 100644
 --- a/crates/chimera/src/creatures/voice.rs
@@ -721,7 +1016,7 @@ index 335e01d..85d5983 100644
  /// Parse every embedded data table now (an `Engine` does this when it is created), so nothing
  /// initialises lazily on an audio thread later.
 diff --git a/crates/chimera/src/phonetics/english.rs b/crates/chimera/src/phonetics/english.rs
-index 2708072..4478217 100644
+index 2a54e3f..9adb52b 100644
 --- a/crates/chimera/src/phonetics/english.rs
 +++ b/crates/chimera/src/phonetics/english.rs
 @@ -51,7 +51,7 @@ fn arpa(base: &str) -> Option<&'static str> {
@@ -733,7 +1028,7 @@ index 2708072..4478217 100644
  fn is_vowel(ipa: &str) -> bool {
      VOWELS.contains(&ipa)
  }
-@@ -69,6 +69,142 @@ fn homograph(w: &str) -> Option<&'static str> {
+@@ -69,6 +69,191 @@ fn homograph(w: &str) -> Option<&'static str> {
      })
  }
  
@@ -757,6 +1052,55 @@ index 2708072..4478217 100644
 +    let verb_place = (among(BEFORE_VERB, prev) || among(SUBJECT, prev) || among(OBJECT, next)) && !among(BEFORE_NOUN, prev);
 +    let noun_place = among(BEFORE_NOUN, prev);
 +    let w = ws[i].trim_matches('\'');
++    // side experiment: STRONG_FORMS - where a little word is said in full (see patch_strong_forms.py)
++    if crate::side::on("STRONG_FORMS") {
++        if i + 1 == ws.len() && ws.len() > 1 {
++            let full = match w {
++                "there" => "DH EH2 R",
++                "that" => "DH AE2 T",
++                "them" => "DH EH2 M",
++                "then" => "DH EH2 N",
++                "than" => "DH AE2 N",
++                "at" => "AE2 T",
++                "for" => "F AO2 R",
++                "from" => "F R AH2 M",
++                "of" => "AH2 V",
++                "to" => "T UW2",
++                "on" => "AA2 N",
++                "was" => "W AA2 Z",
++                "are" => "AA2 R",
++                "can" => "K AE2 N",
++                "have" => "HH AE2 V",
++                "has" => "HH AE2 Z",
++                "had" => "HH AE2 D",
++                "does" => "D AH2 Z",
++                "would" => "W UH2 D",
++                "could" => "K UH2 D",
++                "should" => "SH UH2 D",
++                "her" => "HH ER2",
++                "but" => "B AH2 T",
++                "not" => "N AA2 T",
++                "and" => "AE2 N D",
++                "as" => "AE2 Z",
++                "must" => "M AH2 S T",
++                _ => "",
++            };
++            if !full.is_empty() {
++                return Some(full);
++            }
++        }
++        if w == "us" {
++            return Some("AH2 S");
++        }
++        // "that" pointing at a thing, not "that" joining a clause ("I think that he ...")
++        if w == "that" && !next.is_empty() && !among("i you he she we they it is was are were will would can could should has have had the a an there this these those my your his her our their", next) {
++            return Some("DH AE2 T");
++        }
++        // "there" as a place, not "there is / are"
++        if w == "there" && !among("is are was were will would has have had isn't aren't wasn't weren't must might may could should can", next) {
++            return Some("DH EH2 R");
++        }
++    }
 +    Some(match w {
 +        // adjective /s/ ("so close", "close game", "close to") against the verb /z/ ("close the door", "to close")
 +        "close" => {
@@ -876,22 +1220,26 @@ index 2708072..4478217 100644
  /// monosyllabic function words are unstressed in running speech (and reduce)
  const FUNCTION_WORDS: &str = "a an the of to in on at by for from with as and or but nor so if is am are was were be been do does did has have had will would can could should shall may might must it its i you he she we they me him her us them my your his our their this that than then there not no";
  fn is_function_word(w: &str) -> bool {
-@@ -143,8 +279,12 @@ impl EnglishG2P {
-             // the words said: a token with no sound ("--", a lone apostrophe) is left out, so
-             // the n-th word ends at the n-th word end
-             let mut said: Vec<String> = Vec::new();
--            for w in words.iter() {
--                let mut ws = self.word(w, true);
-+            let readings = crate::side::on("READINGS");
-+            for (i, w) in words.iter().enumerate() {
-+                let mut ws = match if readings { reading_in_phrase(words, i) } else { None } {
-+                    Some(entry) => arpabet_to_segments(entry),
-+                    None => self.word(w, true),
-+                };
-                 let Some(last) = ws.last_mut() else { continue };
-                 last.word_end = Some(true);
-                 segs.append(&mut ws);
-@@ -185,10 +325,17 @@ impl EnglishG2P {
+@@ -159,9 +344,16 @@ impl EnglishG2P {
+     /// apostrophe) is left out, so the n-th word ends at the n-th word end.
+     fn said(&self, words: &[String]) -> (Vec<Segment>, Vec<String>) {
+         let mut segs: Vec<Segment> = Vec::new();
++        // the words said: a token with no sound ("--", a lone apostrophe) is left out, so
++        // the n-th word ends at the n-th word end
+         let mut said: Vec<String> = Vec::new();
+-        for w in words {
+-            let mut ws = self.word(w, true);
++        // side experiment (CHIMERA_X_READINGS=1): a word read by its sentence ("close the door", "that was close")
++        let readings = crate::side::on("READINGS");
++        for (i, w) in words.iter().enumerate() {
++            let mut ws = match if readings { reading_in_phrase(words, i) } else { None } {
++                Some(entry) => arpabet_to_segments(entry),
++                None => self.word(w, true),
++            };
+             let Some(last) = ws.last_mut() else { continue };
+             last.word_end = Some(true);
+             segs.append(&mut ws);
+@@ -188,10 +380,17 @@ impl EnglishG2P {
              let mut segs = arpabet_to_segments(entry);
              if reduce && is_function_word(clean) {
                  let nv = segs.iter().filter(|s| is_vowel(&s.ipa)).count();
@@ -910,7 +1258,7 @@ index 2708072..4478217 100644
                          && let Some(r) = reduce_vowel(&s.ipa)
                          && !["you", "do", "to", "who", "not", "no"].contains(&clean)
                      {
-@@ -210,8 +357,146 @@ impl EnglishG2P {
+@@ -215,6 +414,21 @@ impl EnglishG2P {
              }
              return segments;
          }
@@ -929,9 +1277,13 @@ index 2708072..4478217 100644
 +                return segs;
 +            }
 +        }
+         // possessive `'s` / `s'` on a dictionary stem ("silicon's", "memory's", "womens'")
+         if let Some(segs) = self.possessive(&lower, clean) {
+             return segs;
+@@ -222,6 +436,110 @@ impl EnglishG2P {
          letter_to_sound(clean)
      }
-+
+ 
 +    /// More words for the dictionary, or other readings of words it has ("uber" → "UW1 B ER0"): a caller's own
 +    /// vocabulary, as ARPAbet with stress digits like the dictionary's.
 +    pub fn add_words<'a>(&mut self, words: impl IntoIterator<Item = (&'a str, &'a str)>) {
@@ -1035,29 +1387,11 @@ index 2708072..4478217 100644
 +        }
 +        None
 +    }
-+}
 +
-+fn push_seg(segs: &mut Vec<Segment>, ipa: &str) {
-+    segs.push(Segment { ipa: ipa.to_string(), stress: Some(0), ..Default::default() });
-+}
-+fn is_sibilant(ipa: &str) -> bool {
-+    matches!(ipa, "s" | "z" | "ʃ" | "ʒ" | "tʃ" | "dʒ")
-+}
-+/// The ending -s as it is said: /ɪz/ after a sibilant, /s/ after a voiceless sound, /z/ otherwise.
-+fn append_s(segs: &mut Vec<Segment>) {
-+    match segs.last().map(|s| s.ipa.as_str()) {
-+        Some(last) if is_sibilant(last) => {
-+            push_seg(segs, "ɪ");
-+            push_seg(segs, "z");
-+        }
-+        Some("p" | "t" | "k" | "f" | "θ") => push_seg(segs, "s"),
-+        Some(_) => push_seg(segs, "z"),
-+        None => {}
-+    }
- }
- 
- impl WordSource for EnglishG2P {
-@@ -275,6 +560,17 @@ pub fn arpabet_to_segments(phones: &str) -> Vec<Segment> {
+     /// Possessive `'s` or plural possessive `s'` missing from CMUdict whose stem is in the dictionary.
+     fn possessive(&self, lower: &str, clean: &str) -> Option<Vec<Segment>> {
+         let dict = self.dict.as_ref()?;
+@@ -353,15 +671,42 @@ pub fn arpabet_to_segments(phones: &str) -> Vec<Segment> {
  
  /// American English allophones: flapping and velarised coda /l/ (in place).
  fn apply_allophones(segs: &mut [Segment]) {
@@ -1075,16 +1409,85 @@ index 2708072..4478217 100644
      for i in 1..segs.len().saturating_sub(1) {
          let (prev, next) = (&segs[i - 1], &segs[i + 1]);
          let pv = is_vowel(&prev.ipa) || prev.ipa == "ɹ";
+         let nv = is_vowel(&next.ipa);
+         let (next_stressed, prev_word_end) = (next.stress.is_some_and(|s| s != 0), prev.word_end == Some(true));
++        // side experiment: T_GLOTTAL_H - a word's last /t/ before /h/ is a glottal stop ("that hill")
++        // (2 = also before a voiceless fricative; 3 = before any consonant but r l w y and another t or d)
++        let t_rule = crate::side::x("T_GLOTTAL_H", 0.0);
++        let before = match next.ipa.as_str() {
++            "h" => t_rule >= 1.0,
++            "f" | "θ" | "s" | "ʃ" => t_rule >= 2.0,
++            "ɹ" | "l" | "w" | "j" | "t" | "d" | "ɾ" => false,
++            other => t_rule >= 3.0 && !is_vowel(other),
++        };
++        let glottal_t = before && (is_vowel(&prev.ipa) || matches!(prev.ipa.as_str(), "ɹ" | "l" | "n" | "m" | "ŋ"));
+         let s = &mut segs[i];
++        if glottal_t && s.ipa == "t" && s.word_end == Some(true) {
++            s.ipa = "ʔ".into();
++            continue;
++        }
+         // /t d/ between a vowel and an unstressed vowel → tap ("water", "ladder", "got it"), but not
+         // at the start of a word ("were disputing" keeps its /d/)
+-        if (s.ipa == "t" || s.ipa == "d") && pv && nv && !next_stressed && !prev_word_end && !s.component_start {
++        let flap_rule = crate::side::x("FLAP_RULE", 1.0);
++        let allowed = flap_rule != 0.0 && (flap_rule != 2.0 || s.word_end != Some(true));
++        if allowed && (s.ipa == "t" || s.ipa == "d") && pv && nv && !next_stressed && !prev_word_end && !s.component_start {
+             s.ipa = "ɾ".into();
+         }
+     }
 diff --git a/crates/chimera/src/phonetics/inventory.rs b/crates/chimera/src/phonetics/inventory.rs
-index 22f338d..b0cd803 100644
+index 89c1bcc..ed3b528 100644
 --- a/crates/chimera/src/phonetics/inventory.rs
 +++ b/crates/chimera/src/phonetics/inventory.rs
-@@ -276,9 +276,96 @@ pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
+@@ -86,6 +86,10 @@ pub struct PhonemeDef {
+     /// glottal-only segments
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub glottal: Option<Glottal>,
++    /// side experiment: the strength with which this sound holds the tongue body (tbX, tbY) when it only colours it
++    /// (None = with the rest of its colouring gesture). See planner.rs and `phoneme`.
++    #[serde(skip)]
++    pub tb_str: Option<f64>,
+ }
+ 
+ use ArticKey::*;
+@@ -109,7 +113,7 @@ fn tg(a: Tg, b: Tg) -> ArticPatch {
+ 
+ #[allow(clippy::too_many_arguments)]
+ fn c(ipa: &'static str, name: &'static str, manner: Manner, voicing: Voicing, place: &'static str, targets: ArticPatch, dominant: &'static [ArticKey], dur: f64) -> PhonemeDef {
+-    PhonemeDef { ipa, name, manner, voicing, place, targets, dominant, nasal: None, dur, area: None, cal_key: None, release: None, glottal: None }
++    PhonemeDef { ipa, name, manner, voicing, place, targets, dominant, nasal: None, dur, area: None, cal_key: None, release: None, glottal: None, tb_str: None }
+ }
+ 
+ impl PhonemeDef {
+@@ -281,9 +285,119 @@ pub fn phoneme(ipa: &str, body: BodyMix) -> Option<PhonemeDef> {
          Some(b) => of(b),
          None => ArticPatch::blend(&body.weights().map(|(b, w)| (w, of(b)))),
      };
 +    if let Some(b) = body.preset() {
 +        side_adjust(out.ipa, b, &mut out.targets, true);
++    }
++    // side experiment: <W|Y|R|L|DL|DH|TH>_BODY_TB_STR, or _BODY_TB_STR_<M|F|C> for one body
++    let pre = match out.ipa {
++        "w" => "W",
++        "j" => "Y",
++        "ɹ" => "R",
++        "l" => "L",
++        "ɫ" => "DL",
++        "ð" => "DH",
++        "θ" => "TH",
++        _ => "",
++    };
++    if !pre.is_empty() {
++        let all = crate::side::xk(&[pre, "_BODY_TB_STR"], f64::NAN);
++        let own = match body.preset() {
++            Some(BodyName::Male) => crate::side::xk(&[pre, "_BODY_TB_STR_M"], all),
++            Some(BodyName::Female) => crate::side::xk(&[pre, "_BODY_TB_STR_F"], all),
++            Some(BodyName::Child) => crate::side::xk(&[pre, "_BODY_TB_STR_C"], all),
++            None => all,
++        };
++        if !own.is_nan() {
++            out.tb_str = Some(own);
++        }
 +    }
      Some(out)
  }
@@ -1100,13 +1503,13 @@ index 22f338d..b0cd803 100644
 +        BodyName::Child => "C",
 +    };
 +    if ipa == "ʃ" || ipa == "ʒ" {
-+        let dx = crate::side::x(&format!("SH_DX_{tag}"), 0.0);
++        let dx = crate::side::xk(&["SH_DX_", tag], 0.0);
 +        if dx != 0.0 {
 +            if let Some(x) = targets.get(TtX) {
 +                targets.set(TtX, x + dx);
 +            }
 +        }
-+        let y = crate::side::x(&format!("SH_TTY_{tag}"), f64::NAN);
++        let y = crate::side::xk(&["SH_TTY_", tag], f64::NAN);
 +        if with_height && !y.is_nan() {
 +            targets.set(TtY, y);
 +        }
@@ -1129,13 +1532,13 @@ index 22f338d..b0cd803 100644
 +        _ => "",
 +    };
 +    if !fric.is_empty() {
-+        let ap = crate::side::x(&format!("{fric}_AP"), 1.0);
++        let ap = crate::side::xk(&[fric, "_AP"], 1.0);
 +        if ap != 1.0 {
 +            if let Some(v) = targets.get(LipAp) {
 +                targets.set(LipAp, v * ap);
 +            }
 +        }
-+        let dy = crate::side::x(&format!("{fric}_DY"), 0.0);
++        let dy = crate::side::xk(&[fric, "_DY"], 0.0);
 +        if dy != 0.0 {
 +            if let Some(v) = targets.get(TtY) {
 +                targets.set(TtY, v + dy);
@@ -1154,8 +1557,8 @@ index 22f338d..b0cd803 100644
 +    if !pre.is_empty() {
 +        for (key, name) in [(TtX, "TTX"), (TtY, "TTY"), (TtCurl, "CURL"), (LipProt, "PROT"), (LipWidth, "LIPW"), (LipAp, "LIPAP"), (Root, "ROOT"), (TbX, "TBX"), (TbY, "TBY"), (Jaw, "JAW")] {
 +            // a value for this body alone (<..>_M, _F, _C) goes before the one for every body
-+            let own = crate::side::x(&format!("{pre}_{name}_{tag}"), f64::NAN);
-+            let v = if own.is_nan() { crate::side::x(&format!("{pre}_{name}"), f64::NAN) } else { own };
++            let own = crate::side::xk(&[pre, "_", name, "_", tag], f64::NAN);
++            let v = if own.is_nan() { crate::side::xk(&[pre, "_", name], f64::NAN) } else { own };
 +            if !v.is_nan() {
 +                targets.set(key, v);
 +            }
@@ -1177,10 +1580,18 @@ index 22f338d..b0cd803 100644
      &BASE
  }
 diff --git a/crates/chimera/src/phonetics/planner.rs b/crates/chimera/src/phonetics/planner.rs
-index be2619b..55d40ad 100644
+index 5b0b301..fbe7b2c 100644
 --- a/crates/chimera/src/phonetics/planner.rs
 +++ b/crates/chimera/src/phonetics/planner.rs
-@@ -228,6 +228,11 @@ pub struct PlanOptions {
+@@ -234,6 +234,7 @@ fn preset_vowel_artic(ipa: &str, body: BodyName) -> Option<ArticPatch> {
+ 
+ /// Parse the vowel and consonant tables now (so nothing initialises lazily on the audio thread).
+ pub fn init() {
++    crate::side::init();
+     vowel_table();
+     super::inventory::init();
+ }
+@@ -259,6 +260,11 @@ pub struct PlanOptions {
      /// pitch excursion for stressed syllables (fraction)
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub accent: Option<f64>,
@@ -1192,7 +1603,110 @@ index be2619b..55d40ad 100644
      /// the last segment is held open-ended (a sung note): no end-of-breath release
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub open_end: Option<bool>,
-@@ -550,7 +555,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -490,11 +496,45 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+         }
+     }
+     for s in segs.iter_mut() {
+-        let v = vowel_artic(s.ipa, body);
++        // side experiment: IH_ALT / EH_ALT / AE_ALT = n say a spoken /ɪ ɛ æ/ with the table's variant "ɪ@n"
++        // (vowel_data::VOWEL_VARIANTS). Not a diphthong's glide (the "ɪ" that /aɪ/ moves towards), and not sung.
++        let alt = match s.ipa {
++            "ɪ" => "IH_ALT",
++            "ɛ" => "EH_ALT",
++            "æ" => "AE_ALT",
++            "i" => "IY_ALT",
++            "u" => "UW_ALT",
++            "e" => "EY_ALT",
++            _ => "",
++        };
++        // ALT_GLIDES=1: a diphthong's glide to a close vowel takes that vowel's variant ("eɪ" ends on the closer
++        // "i@1", "oʊ" on "u@1"). The glide of "aɪ" and "ɔɪ" stays as it is: moved to the central "ɪ@1" it cost the
++        // Male's aɪ and his consonants (fold13).
++        let glide_ok = !s.glide_from || (crate::side::on("ALT_GLIDES") && matches!(s.ipa, "i" | "u"));
++        let n = if alt.is_empty() || !glide_ok || o.sung == Some(true) {
++            0.0
++        } else {
++            // a value per body: IH_ALT_F for the female body, IH_ALT_C for the child's; unset, the plain knob
++            let all = crate::side::x(alt, 0.0);
++            match body.nearest() {
++                BodyName::Female => crate::side::xk(&[alt, "_F"], all),
++                BodyName::Child => crate::side::xk(&[alt, "_C"], all),
++                _ => all,
++            }
++        };
++        let v = if n != 0.0 { vowel_artic(&format!("{}@{}", s.ipa, n as i64), body).or_else(|| vowel_artic(s.ipa, body)) } else { vowel_artic(s.ipa, body) };
+         if v.is_some() {
+             s.vowel = v;
+         } else {
+             s.def = phoneme(s.ipa, body);
++            // side experiment: the vowel owning the tongue body through a consonant (_BODY_TB_STR) is for speech. Sung,
++            // it cost 14 more words in each voice over the nine check songs (a long sung vowel pulls the body
++            // right off the /r/), while spoken it turns "crime" back into "cream".
++            if o.sung == Some(true)
++                && let Some(d) = s.def.as_mut()
++            {
++                d.tb_str = None;
++            }
+         }
+     }
+     for i in 0..segs.len() {
+@@ -510,8 +550,36 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+     }
+     let mut t = o.t0 + 0.06; // breath onset lead
+     let mut times: SmallVec<[Span; INLINE_SEGMENTS]> = SmallVec::new();
+-    for s in &segs {
+-        let d = s.dur / rate;
++    // side experiment: a spoken phrase that begins with a sonorant consonant. The voice is still building while
++    // its first 50-80 ms are said, so an initial /ɹ/ of 80 ms sits 5-7 dB under the same /ɹ/ after a vowel and is
++    // heard as /l/ or not at all ("Right." heard in half the words; "Say right again." in nearly all). Speakers
++    // lengthen and strengthen a phrase's first consonant; INIT_SON is the factor on a first approximant's,
++    // lateral's or nasal's length (1 = as it was), INIT_SON_MS a fixed addition (s) on top.
++    let init_son = if o.sung != Some(true) && segs.first().is_some_and(|g| g.vowel.is_none() && g.def.is_some_and(|d| matches!(d.manner, Manner::Approximant | Manner::Lateral | Manner::Nasal))) {
++        (crate::side::x("INIT_SON", 1.0), crate::side::x("INIT_SON_MS", 0.0))
++    } else {
++        (1.0, 0.0)
++    };
++    // side experiment: /l ɹ w j/ right after an aspirated /p t k/. The stop's aspiration runs on over the next
++    // sound's span, so of a 64 ms /l/ only some 15 ms are voiced, and "play" is heard as "pray" or "pay", "clean"
++    // as "keen": the recording of "planks" shows a voiced /l/ gliding into the vowel for over 100 ms after a short
++    // aspiration. ASP_SON_MS adds that much (s) to such a sound's length; not after /s/ + stop, which has no aspiration.
++    // ASP_SON_MS is /l/'s; ASP_APPROX_MS is /ɹ w j/'s (the same 40 ms that gives "play" its l takes the r out of "pray")
++    let (asp_son, asp_approx) = if o.sung != Some(true) { (crate::side::x("ASP_SON_MS", 0.0), crate::side::x("ASP_APPROX_MS", 0.0)) } else { (0.0, 0.0) };
++    for (i, s) in segs.iter().enumerate() {
++        let mut d = if i == 0 { s.dur / rate * init_son.0 + init_son.1 } else { s.dur / rate };
++        if (asp_son != 0.0 || asp_approx != 0.0)
++            && i > 0
++            && s.vowel.is_none()
++            && matches!(segs[i - 1].ipa, "p" | "t" | "k")
++            && !(i > 1 && segs[i - 2].ipa == "s")
++        {
++            match s.def.map(|d| d.manner) {
++                Some(Manner::Lateral) => d += asp_son,
++                Some(Manner::Approximant) => d += asp_approx,
++                _ => {}
++            }
++        }
+         times.push(Span { t0: t, t1: t + d });
+         t += d;
+     }
+@@ -566,6 +634,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+         let Some(def) = s.def.as_ref() else { continue };
+         let next_vowel = i < segs.len() - 1 && segs[i + 1].vowel.is_some();
+         let prev_seg = if i > 0 { Some(&segs[i - 1]) } else { None };
++        let n_before = gestures.len();
+         let mut add_oral = |tg: &ArticPatch, a: f64, b: f64, speed: f64, label: &str| oral_gestures_into(def, tg, a, b, speed, label, gestures);
+         match def.manner {
+             // a stop that closes behind another stop's closure, its articulator already placed by
+@@ -575,7 +644,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+             // The delay leaves the closure 30 ms before its release (its 10 ms minimum hold and
+             // its ~20 ms early release), so a short sung stop isn't pushed past its own end.
+             Manner::Stop if pre_placed_behind_closure(&segs, i) => add_oral(&def.targets, t0 + js_min(PLACED_CLOSURE_DELAY, js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+-            Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
++            Manner::Stop => add_oral(&def.targets, t0 + js_min(stop_closure_delay(def.place, prev_seg), js_max(0.0, dur - 0.03)), t1 + stop_hold_into_next(&segs, i), 1.55, def.ipa),
+             Manner::Nasal => add_oral(&def.targets, t0 + js_min(nasal_closure_delay(def.place), js_max(0.0, dur - 0.03)), t1, 1.55, def.ipa),
+             Manner::Tap => add_oral(&def.targets, t0, t1, 2.8, def.ipa),
+             Manner::Trill => {
+@@ -597,7 +666,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                  }
              }
              Manner::Affricate => {
@@ -1201,10 +1715,55 @@ index be2619b..55d40ad 100644
                  add_oral(&def.targets, t0, split, 2.0, def.ipa);
                  // the release is the fricative's own gesture, not a contact release's: it takes
                  // the fricative's articulators (the jaw too) and holds to the span's end, where
-@@ -563,6 +568,18 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -607,9 +676,63 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+                     oral_gestures_into(&rel, &rel.targets, js_max(t0, split - 0.015), t1, 1.4, def.ipa, gestures);
+                 }
+             }
++            // side experiment: a fricative after /v/ ("leaves", "gives") starts its own gesture later, so the
++            // /v/ is not turned into the /z/ half-way through (AFTER_V_FRIC, s; at least 30 ms of it are kept)
++            Manner::Fricative if prev_seg.is_some_and(|p| p.ipa == "v") && crate::side::x("AFTER_V_FRIC", 0.0) != 0.0 =>
++                add_oral(&def.targets, t0 + js_min(crate::side::x("AFTER_V_FRIC", 0.0), js_max(0.0, dur - 0.03)), t1, 1.3, def.ipa),
++            // side experiment: INIT_FRIC_EARLY - a phrase's first sound, if a fricative, is made this much earlier (s)
++            Manner::Fricative if i == 0 && crate::side::x("INIT_FRIC_EARLY", 0.0) != 0.0 => add_oral(&def.targets, t0 - crate::side::x("INIT_FRIC_EARLY", 0.0), t1, 1.3, def.ipa),
              Manner::Fricative | Manner::Approximant | Manner::Lateral => add_oral(&def.targets, t0, t1, 1.3, def.ipa),
              Manner::Glottal | Manner::Vowel => {}
          }
++        // side experiment: F_SPEED (the faster lip of an /f/) is for an /f/ after a voiced sound only; after /s/ the
++        // lip arrived while the tongue was still leaving the /s/, and the air hissed at the teeth - a [θ]
++        if def.ipa == "f" && !prev_seg.is_some_and(|p| p.vowel.is_some() || p.def.as_ref().is_some_and(|d| d.voicing == Voicing::Voiced)) {
++            let k = crate::side::x("F_SPEED", 1.0);
++            if k != 1.0 {
++                for g in gestures[n_before..].iter_mut() {
++                    if let Some(sp) = g.speed {
++                        g.speed = Some(sp / k);
++                    }
++                }
++            }
++        }
++        // side experiment: LIPS_AFTER_LABDENT (s) - after /f v/ an approximant's lip rounding waits for its own span
++        let lips_late = crate::side::x("LIPS_AFTER_LABDENT", 0.0);
++        if lips_late > 0.0 && matches!(def.manner, Manner::Approximant | Manner::Lateral) && prev_seg.is_some_and(|p| matches!(p.ipa, "f" | "v")) {
++            let mut extra: Vec<Gesture> = Vec::new();
++            for g in gestures[n_before..].iter_mut() {
++                let (prot, width) = (g.targets.get(ArticKey::LipProt), g.targets.get(ArticKey::LipWidth));
++                if prot.is_none() && width.is_none() {
++                    continue;
++                }
++                let mut lips = Targets::default();
++                if let Some(v) = prot {
++                    lips.set(ArticKey::LipProt, v);
++                    g.targets.remove(ArticKey::LipProt);
++                }
++                if let Some(v) = width {
++                    lips.set(ArticKey::LipWidth, v);
++                    g.targets.remove(ArticKey::LipWidth);
++                }
++                let mut l = Gesture::new(t0 + lips_late, js_max(t0 + lips_late + 0.01, g.t1), lips_late, g.ramp_out, g.strength, lips);
++                l.label = g.label.clone();
++                extra.push(l);
++            }
++            gestures.extend(extra);
++        }
 +        // side experiment: a closure straight after a lateral seals the tongue's sides itself. /l/ holds them
 +        // open (and for 45 ms past its end), and a stop has no say over them, so "told" and "old" only closed
 +        // 64-67 ms into a 65 ms /d/ (hill-climb log, lead 21) and the stop was never heard
@@ -1217,10 +1776,10 @@ index be2619b..55d40ad 100644
 +            let lead = crate::side::x("SEAL_LEAD", 0.031);
 +            gestures.push(Gesture::new(t0 - lead, js_max(t0 + 0.01, t1 - 0.02), 0.02, 0.018, 60.0, one(ArticKey::Lateral, 0.0)).label(def.ipa));
 +        }
-         // nasality: the velum lowers in anticipation (into the preceding vowel, as in English). The
-         // port opens about 37 ms before the span and seals about 29 ms after it, as its lag isn't
-         // compensated. 0.45 cm² is ample for the murmur. Before a voiced stop it seals about 44 ms
-@@ -591,7 +608,18 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+         // /l/ keeps its side channel open after its segment ends. An alveolar stop closes
+         // the tongue tip, but without releasing that lateral gesture /lt/ and /ld/ stay audible
+         // as a lateral and the stop can disappear (Speak reports: "alto" → "allo", "caldo" → "calo").
+@@ -644,13 +767,27 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
                  // affricate the frication is the voice onset time, with no [h] after it, and the
                  // vowel keeps its planned length. A front end that sets `aspirated` or `vot`
                  // (Mandarin's aspirated affricates) gets the stop's gesture below instead.
@@ -1240,11 +1799,74 @@ index be2619b..55d40ad 100644
                  voiced_again = g.end();
                  gestures.push(g);
              } else if def.manner == Manner::Stop || def.manner == Manner::Affricate {
-@@ -610,7 +638,16 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
-                 voiced_again = g.end();
-                 gestures.push(g);
+                 // as the front end or speech planner says; the remaining default is aspiration
+                 // before a vowel except after /s/
+-                let aspirated = s.aspirated.unwrap_or_else(|| next_vowel && !prev_seg.is_some_and(|p| p.ipa == "s"));
++                // side experiment: FINAL_ASP - a phrase's last stop is released with breath, like one before a vowel
++                let final_asp = i + 1 == segs.len() && def.manner == Manner::Stop && o.sung != Some(true) && crate::side::on("FINAL_ASP");
++                // (English speech has `aspirated` set by its own rule already, so the knob goes first)
++                let aspirated = (final_asp && !prev_seg.is_some_and(|p| p.ipa == "s")) || s.aspirated.unwrap_or_else(|| next_vowel && !prev_seg.is_some_and(|p| p.ipa == "s"));
+                 // the folds stay apart past the release by 40% of the default 50 ms (the ramps
+                 // make up the rest of the aspiration); a front end's longer or shorter `vot` moves
+                 // that by the whole difference, so the voice onset time it asks for is what it gets
+@@ -670,21 +807,90 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+                     (true, _, _) => (0.25, 0.045),
+                     (false, _, _) => (0.25, 0.02),
+                 };
+-                let g = Gesture::new(t0 + open_frac * dur, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
+-                voiced_again = g.end();
+-                gestures.push(g);
++                // side experiment: STOP_FOLD_DELAY (s), or P_ / T_ / K_FOLD_DELAY - the folds start to part this much
++                // later, so that the breath does not hiss through the gap while the closure is still being made
++                let mut own_folds = true;
++                let mut fold_delay = {
++                    let all = crate::side::x("STOP_FOLD_DELAY", 0.0);
++                    match def.ipa {
++                        "p" => crate::side::x("P_FOLD_DELAY", all),
++                        "t" => crate::side::x("T_FOLD_DELAY", all),
++                        "k" => crate::side::x("K_FOLD_DELAY", all),
++                        _ => all,
++                    }
++                };
++                // side experiment: the glottal squeeze of a stop that is not released into a vowel (see patch_squeeze.py)
++                let after_voiced = prev_seg.is_some_and(|p| p.vowel.is_some() || p.def.as_ref().is_some_and(|d| d.voicing == Voicing::Voiced));
++                if aspirated && !final_asp {
++                    fold_delay = crate::side::x("STOP_FOLD_DELAY_A", fold_delay);
++                } else if after_voiced && !next_vowel && def.manner == Manner::Stop
++                    // not at a phrase's end unless STOP_SQUEEZE_FINAL is set: there the stop is released, and with the
++                    // squeeze its burst comes too weak ("I said cat." heard as t 18 -> 13 of 20)
++                    // (with FINAL_ASP the phrase's last stop gets both: the squeeze, then a breathy release)
++                    && (i + 1 < segs.len() || final_asp || crate::side::on("STOP_SQUEEZE_FINAL"))
++                {
++                    let all = crate::side::x("STOP_SQUEEZE", 0.0);
++                    let squeeze = match def.ipa {
++                        "p" => crate::side::x("P_SQUEEZE", all),
++                        "t" => crate::side::x("T_SQUEEZE", all),
++                        "k" => crate::side::x("K_SQUEEZE", all),
++                        _ => all,
++                    };
++                    if squeeze > 0.0 {
++                        // STOP_SQUEEZE_FULL: to the stop's end, and no fold opening of its own (not before a glide)
++                        let glide_next = segs.get(i + 1).is_some_and(|n| matches!(n.ipa, "ɹ" | "l" | "ɫ" | "w" | "j"));
++                        // (2 = only before /h/, where a released stop swallows the h: "that hot" heard as "the tot")
++                        let full = crate::side::x("STOP_SQUEEZE_FULL", 0.0);
++                        let h_next = segs.get(i + 1).is_some_and(|n| n.ipa == "h");
++                        // (3 = before /h/ and before a voiceless fricative: the tongue must not let go into an /f/ with
++                        // the breath already running - "that fat" heard as "the fthat")
++                        let hiss_next = segs.get(i + 1).is_some_and(|n| matches!(n.ipa, "f" | "θ" | "s" | "ʃ"));
++                        own_folds = !((full == 1.0 || (full == 2.0 && h_next) || (full == 3.0 && (h_next || hiss_next))) && i + 1 < segs.len() && !glide_next);
++                        let hold = if own_folds { js_min(crate::side::x("STOP_SQUEEZE_HOLD", 0.03), js_max(0.01, dur - 0.03)) } else { js_max(0.01, dur - crate::side::x("STOP_SQUEEZE_END", 0.0)) };
++                        gestures.push(Gesture::new(t0 - crate::side::x("STOP_SQUEEZE_LEAD", 0.01), t0 + hold, 0.012, 0.02, 8.0, one(ControlKey::CLOSURE, squeeze)).label("squeeze"));
++                        fold_delay = crate::side::x("STOP_FOLD_DELAY_U", hold);
++                    }
++                }
++                if own_folds {
++                    let from = js_min(t0 + open_frac * dur + fold_delay, js_max(t0 + open_frac * dur, t1 - 0.01));
++                    let g = Gesture::new(from, t1 + past, 0.035, ramp_out, 6.0, one(ControlKey::ABDUCTION, if aspirated { 0.36 } else { 0.22 })).label("aspiration");
++                    voiced_again = g.end();
++                    gestures.push(g);
++                }
              } else {
--                gestures.push(Gesture::new(t0 - 0.015, t1 + 0.005, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
 +                // side experiment: when a voiceless fricative's folds start to come together again (VL_END, s after the
 +                // span's end; they take 30 ms): at +5 ms the voice is back 35 ms into the next vowel
 +                // ... and before an unstressed vowel, which is too short to lose its first 35 ms (VL_END_WEAK): "she" in
@@ -1254,11 +1876,52 @@ index be2619b..55d40ad 100644
 +                let weak_next = segs.get(i + 1).is_some_and(|n| n.vowel.is_some() && n.stress.unwrap_or(0) == 0)
 +                    && (!crate::side::on("VL_WEAK_SIB") || matches!(def.ipa, "s" | "ʃ"));
 +                let vl_end = if weak_next { crate::side::x("VL_END_WEAK", crate::side::x("VL_END", 0.005)) } else { crate::side::x("VL_END", 0.005) };
-+                gestures.push(Gesture::new(t0 - 0.015, t1 + vl_end, 0.03, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
++                // side experiment: <F|TH|S|SH>_FOLD_DELAY (s) - the folds start to part this much later, so that the
++                // breath does not run through a still open mouth before the channel is narrow (an [h] before the hiss)
++                let pre = match def.ipa {
++                    "f" => "F",
++                    "θ" => "TH",
++                    "s" => "S",
++                    "ʃ" => "SH",
++                    _ => "",
++                };
++                // (only after a voiced sound: at a phrase's start the folds would sit in voicing position while the breath
++                // comes up - a voiced blip before the hiss)
++                let prev_voiced = prev_seg.is_some_and(|p| p.vowel.is_some() || p.def.as_ref().is_some_and(|d| d.voicing == Voicing::Voiced));
++                let fold_delay = if pre.is_empty() || !prev_voiced || s.vot.is_some() { 0.0 } else { crate::side::xk(&[pre, "_FOLD_DELAY"], 0.0) };
+                 // the folds close 5 ms after the constriction opens, on a 30 ms ramp: the voice
+                 // comes back FRICATIVE_VOICE_LAG after it, an [h] in between. A front end's `vot`
+                 // moves that by the difference
+-                let end = t1 + 0.005 + s.vot.map_or(0.0, |v| v - FRICATIVE_VOICE_LAG);
++                let end = t1 + vl_end + s.vot.map_or(0.0, |v| v - FRICATIVE_VOICE_LAG);
+                 // They open 15 ms before the constriction's span, which a front end that sets `vot` moves
+                 // later by FRICATIVE_OPEN_DELAY: the voice then stops as the constriction forms, not
+                 // while the tract is still open behind it (another [h]). A gesture is at full
+                 // strength at its t0 and ramps in before it, so with the delay they are fully open by
+                 // the consonant's end at the latest: a short one (a fast sung note) takes less of the
+                 // delay, its folds opening over its last `ramp`, not peaking before it starts
+-                let (ramp, early) = (0.03, t0 - 0.015);
++                let (ramp, early) = (0.03, t0 - 0.015 + fold_delay);
+                 let on = if s.vot.is_some() { js_min(early + FRICATIVE_OPEN_DELAY, t1) } else { early };
+                 gestures.push(Gesture::new(on, js_max(js_max(t0 + 0.01, on + 0.01), end), ramp, 0.03, 6.0, one(ControlKey::ABDUCTION, 0.3)).label("voiceless"));
              }
-         } else if def.ipa == "ð" && def.manner == Manner::Stop {
-             // apart behind the closure, so it is silent and the voice follows the release by 15-20 ms
-@@ -626,7 +663,7 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -696,13 +902,21 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+             // the folds start to part when a voiceless fricative's do, and close as the constriction
+             // opens (about 20 ms after t1, for both)
+             let after_nasal = prev_seg.and_then(|p| p.def.as_ref()).is_some_and(|d| d.manner == Manner::Nasal);
+-            let opening = if def.ipa == "ð" && after_nasal { DH_OPENING } else { VOICED_FRICATIVE_OPENING };
+-            gestures.push(Gesture::new(t0 - 0.015, t1, 0.03, 0.03, 3.0, one(ControlKey::ABDUCTION, opening)).label("voiced frication"));
++            let mut opening = if def.ipa == "ð" && after_nasal { DH_OPENING } else { VOICED_FRICATIVE_OPENING };
++            // side experiment (the author's lead 14: 0.12-0.14 match the speakers' voicing better): how far /v/'s
++            // and /z/'s folds part (V_OPEN, Z_OPEN), and how long before /v/ they start to (V_OPEN_EARLY, s)
++            if def.ipa == "v" {
++                opening = crate::side::x("V_OPEN", opening);
++            } else if def.ipa == "z" {
++                opening = crate::side::x("Z_OPEN", opening);
++            }
++            let fold_early = if def.ipa == "v" { crate::side::x("V_OPEN_EARLY", 0.015) } else { 0.015 };
++            gestures.push(Gesture::new(t0 - fold_early, t1, 0.03, 0.03, 3.0, one(ControlKey::ABDUCTION, opening)).label("voiced frication"));
+         } else if def.manner == Manner::Affricate {
              // the speakers' /dʒ/ differs from their /tʃ/ at its ends, not its frication: voice carries into
              // the closure and fades there, and the frication is as loud and as voiceless as /tʃ/'s
              // (hill-climb log, experiment 29). So the same folds, parted only for the release.
@@ -1267,7 +1930,7 @@ index be2619b..55d40ad 100644
          }
          // a breathy-voiced release (Hindi bʱ): the folds part as the closure lets go and stay
          // apart into the start of the vowel
-@@ -673,6 +710,13 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -749,6 +963,13 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
      let let_go = sung && sonorant && !open_end && room >= LET_GO_ROOM;
      let breath_end = if let_go { end + LET_GO_BREATH } else { end };
      gestures.push(Gesture::new(o.t0 + breath_at, breath_end, 0.04, if open_end { 0.07 } else { 0.05 }, 1.0, one(ControlKey::BREATH, 1.0)).label("breath"));
@@ -1281,7 +1944,7 @@ index be2619b..55d40ad 100644
      // ---- end of the breath group: the folds part as the breath stops, so a final obstruent is
      // released into silence instead of into an added vowel ("cat-uh"). After a spoken vowel or
      // sonorant they part once the pressure has fallen, so the voice fades out instead of ending in
-@@ -690,7 +734,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -766,7 +987,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
      }
      // ---- intonation: pitch targets on vowels
      let f0 = o.f0.unwrap_or(110.0);
@@ -1293,7 +1956,7 @@ index be2619b..55d40ad 100644
      let total = js_max(0.2, end - o.t0);
      // the nuclear accent: the phrase's last primary-stressed vowel, a bigger excursion that falls
      // (statements) into the final low; earlier accents are smaller (a "hat" pattern)
-@@ -700,6 +747,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+@@ -776,6 +1000,10 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
              nuclear = i as isize;
          }
      }
@@ -1301,10 +1964,10 @@ index be2619b..55d40ad 100644
 +    // unstressed syllables after an accent not falling all the way back to the base (F0_SAG: 1 = all the way)
 +    let (x_step, x_sag) = (crate::side::x("F0_DOWNSTEP", 1.0), crate::side::x("F0_SAG", 1.0));
 +    let mut accents_so_far = 0i32;
-     for (n, &i) in v_idx.iter().enumerate() {
-         let s = &segs[i];
-         let Span { t0, t1 } = times[i];
-@@ -711,28 +762,62 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
+     // a lexical contour (Mandarin's tones, set by its front end) is the syllable's own pitch; a
+     // question raises it only on the phrase's last syllable (its first half: a diphthong's later
+     // halves are the same syllable), once, as the intonation raises an untoned last vowel
+@@ -814,28 +1042,62 @@ pub fn plan_timed<'a>(input: impl Iterator<Item = TimedSegment<'a>>, o: &PlanOpt
              target = s.f0.unwrap();
          } else {
              let prog = (t0 - o.t0) / total;
@@ -1372,7 +2035,7 @@ index be2619b..55d40ad 100644
              }
          }
          let r = if has_f0 && sung { pitch_ramp(t1 - t0) } else { 0.06 };
-@@ -762,8 +847,13 @@ const AFFRICATE_CLOSURE: f64 = 0.45;
+@@ -884,8 +1146,13 @@ const AFFRICATE_CLOSURE: f64 = 0.45;
  /// span too short for the 30 ms closing (a fast sung note) closes faster, so the breath doesn't spill
  /// into the vowel.
  fn affricate_folds(open: f64, t1: f64) -> Gesture {
@@ -1387,8 +2050,14 @@ index be2619b..55d40ad 100644
  }
  
  /// How much later a nasal's closure is aimed than its span's start (s). `oral_gestures_into` brings
-@@ -796,6 +886,12 @@ fn stop_closure_delay(place: &str, prev: Option<&Seg>) -> f64 {
-         (0.005, 0.019, 0.015)
+@@ -915,9 +1182,38 @@ fn nasal_closure_delay(place: &str) -> f64 {
+ fn stop_closure_delay(place: &str, prev: Option<&Seg>) -> f64 {
+     let Some(prev) = prev else { return 0.0 };
+     let (lips, tip, dorsum) = if prev.vowel.is_some() {
+-        (0.005, 0.019, 0.015)
++        // side experiment: STOP_AIM_V scales these (1 = as built)
++        let k = crate::side::x("STOP_AIM_V", 1.0);
++        (0.005 * k, 0.019 * k, 0.015 * k)
      } else if matches!(prev.ipa, "s" | "z" | "ʃ" | "ʒ") {
          (0.02, 0.03, 0.02)
 +    } else if matches!(prev.ipa, "θ" | "ð") && crate::side::x("AFTER_TH_DELAY", 0.0) != 0.0 {
@@ -1397,10 +2066,68 @@ index be2619b..55d40ad 100644
 +        // than 0.48 cm and spends the th at the /s/ place - "nor-store" (tongue_track.py). AFTER_TH_DELAY aims
 +        // the closure this much later (s), as after a sibilant.
 +        (0.0, crate::side::x("AFTER_TH_DELAY", 0.0), 0.0)
++    } else if crate::side::x("BEHIND_CLOSURE_DELAY", 0.0) != 0.0
++        && prev.def.as_ref().is_some_and(|d| d.manner == Manner::Stop && closes_in_front(d.place, place))
++    {
++        // side experiment: a stop that closes BEHIND the stop before it ("good cook", "up to", "bad guy"). Closing on
++        // time it sealed ~20 ms before the front one let go: a shut pocket between the two, which the moving tongue
++        // squeezes, and the front release then pops and rings like a tongue click (-9 dB re the vowel, a chirp from
++        // 1.5 to 4.5 kHz; c_look.py, the picture of "a good cook"). BEHIND_CLOSURE_DELAY aims the back closure this
++        // much later (s), so it seals as the front one opens and no pocket is ever shut.
++        let d = crate::side::x("BEHIND_CLOSURE_DELAY", 0.0);
++        (d, d, d)
++    } else if prev.ipa == "v" && crate::side::x("AFTER_V_DELAY", 0.0) != 0.0 {
++        // side experiment: a stop after /v/ ("served", "moved", "of the" - /ð/ is a closure there). A stop's
++        // gesture takes hold about 60 ms before its span (31 early + its 30 ms ramp), and /v/ lasts about 50:
++        // the tip was sealed 24 ms into the /v/, while the lip was still on its way to the teeth, so there was
++        // no /v/ at all - "serd", "o' the" (v_look.py). AFTER_V_DELAY aims the closure this much later (s), as
++        // after a sibilant; AFTER_V_DELAY_K is the dorsum's ("of course"), two thirds of it unless given.
++        let d = crate::side::x("AFTER_V_DELAY", 0.0);
++        (0.0, d, crate::side::x("AFTER_V_DELAY_K", d * 2.0 / 3.0))
++    } else if prev.ipa == "f" && crate::side::x("AFTER_F_DELAY", 0.0) != 0.0 {
++        let d = crate::side::x("AFTER_F_DELAY", 0.0);
++        (0.0, d, d * 2.0 / 3.0)
      } else {
          return 0.0;
      };
-@@ -922,7 +1018,39 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
+@@ -1004,6 +1300,36 @@ fn pre_placed_behind_closure(segs: &[Seg], i: usize) -> bool {
+     def.dominant.iter().all(|k| tg.get(*k).is_some())
+ }
+ 
++/// side experiment: how much longer (s) a stop's gesture runs when the next sound is a stop, nasal or affricate made
++/// elsewhere in the mouth ("good cook", "bad boy", "black dog"). A stop lets go early (its lead, 19-34 ms) so that
++/// its release lands on its span's end; but the next closure only seals about there, so for some 20 ms neither was
++/// shut - a pop and a chirp between the two words (pictures of "a good cook"; c_look.py). With STOP_OVERLAP (s) the
++/// first one holds until that long past its span's end and lets go behind the next closure, unheard.
++fn stop_hold_into_next(segs: &[Seg], i: usize) -> f64 {
++    let overlap = crate::side::x("STOP_OVERLAP", 0.0);
++    if overlap == 0.0 {
++        return 0.0;
++    }
++    let (Some(def), Some(next)) = (segs[i].def.as_ref(), segs.get(i + 1).and_then(|n| n.def.as_ref())) else { return 0.0 };
++    if !matches!(next.manner, Manner::Stop | Manner::Nasal | Manner::Affricate) {
++        return 0.0;
++    }
++    let class = |place: &str| match place {
++        "bilabial" | "labiodental" => 0,
++        "velar" | "uvular" | "palatal" => 2,
++        _ => 1,
++    };
++    if class(def.place) == class(next.place) {
++        return 0.0;
++    }
++    let lead = match class(def.place) {
++        0 => 0.019,
++        2 => 0.034,
++        _ => 0.02,
++    };
++    lead + overlap
++}
++
+ /// Whether a closure at `front` lies in front of one at `back`.
+ fn closes_in_front(front: &str, back: &str) -> bool {
+     matches!((place_rank(front), place_rank(back)), (Some(f), Some(b)) if f < b)
+@@ -1052,7 +1378,40 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
      // the overlapping vowel contributes ~2 %, so closures seal instead of being diluted
      let early = if closing { if body_only { 0.024 } else if lips_only { 0.022 } else { 0.031 } } else { 0.008 };
      if !dom.is_empty() {
@@ -1424,11 +2151,12 @@ index be2619b..55d40ad 100644
 +            "s" => Some("S"),
 +            "d" => Some("D"),
 +            "t" => Some("T"),
++            "ɾ" => Some("FLAP"),
 +            _ => None,
 +        };
 +        let (mut ramp_in, mut ramp_out, mut early, mut lead, mut sp, mut hold, mut strength) = (0.03, if body_only { 0.03 } else { 0.018 }, early, lead, sp, 0.045, 40.0);
 +        if let Some(p) = glide {
-+            let k = |name: &str, default: f64| crate::side::x(&format!("{p}_{name}"), default);
++            let k = |name: &str, default: f64| crate::side::xk(&[p, "_", name], default);
 +            ramp_in = k("IN", ramp_in);
 +            ramp_out = k("OUT", ramp_out);
 +            early = k("EARLY", early);
@@ -1441,7 +2169,7 @@ index be2619b..55d40ad 100644
      }
      // alveolars front the tongue body during the closure (the alveolar F2 locus, ~1.8 kHz)
      let alveolar = def.place == "alveolar" && tg.get(ArticKey::TbX).is_none() && matches!(def.manner, Manner::Stop | Manner::Nasal | Manner::Fricative | Manner::Affricate | Manner::Tap);
-@@ -937,7 +1065,24 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
+@@ -1067,7 +1426,44 @@ pub fn oral_gestures_into(def: &PhonemeDef, tg: &ArticPatch, a: f64, b: f64, spe
              sec.values[ArticKey::TbX.index()] = None;
          }
          if !sec.is_empty() {
@@ -1461,18 +2189,922 @@ index be2619b..55d40ad 100644
 +                "θ" => "TH",
 +                _ => "",
 +            };
-+            let k = |name: &str, default: f64| if pre.is_empty() { default } else { crate::side::x(&format!("{pre}_BODY_{name}"), default) };
++            let k = |name: &str, default: f64| if pre.is_empty() { default } else { crate::side::xk(&[pre, "_BODY_", name], default) };
 +            let (a2, b2) = (a - k("EARLY", 0.0), b - k("LEAD", 0.0));
-+            out.push(Gesture::new(a2, js_max(a2 + 0.01, b2), k("IN", 0.05), k("OUT", 0.05), k("STR", 2.2), artic_targets(&sec)).label(label));
++            // side experiment: <W|Y|R|L|..>_TB_STR gives the tongue BODY (tbX, tbY) a strength of its own, apart from
++            // the lips and the root. At 2.2 the vowel has 31% of the say over the body during an /r/, so before
++            // "ee" the body sits in the /r/'s place to the /r/'s end and the vowel starts as "uh": "cream" is heard
++            // as "crime" (ree_test.py: 1 word of 15). Lower, the next vowel takes the body sooner while the tip,
++            // the lips and the root still make the /r/.
++            let tb = def.tb_str.unwrap_or(f64::NAN); // per body: set in inventory::phoneme
++            if !tb.is_nan() {
++                let mut body = ArticPatch::default();
++                for key in [ArticKey::TbX, ArticKey::TbY] {
++                    if let Some(v) = sec.get(key) {
++                        body.set(key, v);
++                        sec.values[key.index()] = None;
++                    }
++                }
++                if !body.is_empty() {
++                    out.push(Gesture::new(a2, js_max(a2 + 0.01, b2), k("IN", 0.05), k("OUT", 0.05), tb, artic_targets(&body)).label(label));
++                }
++            }
++            if !sec.is_empty() {
++                out.push(Gesture::new(a2, js_max(a2 + 0.01, b2), k("IN", 0.05), k("OUT", 0.05), k("STR", 2.2), artic_targets(&sec)).label(label));
++            }
          }
          if let Some(x) = place {
              out.push(Gesture::new(a, b, 0.05, 0.05, 0.25, one(ArticKey::TbX, x)).label(label));
+diff --git a/crates/chimera/src/phonetics/vowelTargets.generated.json b/crates/chimera/src/phonetics/vowelTargets.generated.json
+index 0869f0c..406cf04 100644
+--- a/crates/chimera/src/phonetics/vowelTargets.generated.json
++++ b/crates/chimera/src/phonetics/vowelTargets.generated.json
+@@ -898,6 +898,285 @@
+     0.7,
+     -0.6
+    ]
++  },
++  "ɪ@1": {
++   "artic": {
++    "tbX": 3.829,
++    "tbY": 7.122,
++    "jaw": 0.48,
++    "lipAp": 0.97,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.344,
++    "larynx": -0.269,
++    "ttX": 6.565,
++    "ttY": 7.013,
++    "ttCurl": 0
++   },
++   "formants": [
++    443,
++    1839,
++    2545,
++    3620
++   ],
++   "target": [
++    442,
++    1790,
++    2600
++   ],
++   "err": [
++    0.1,
++    2.7,
++    -2.1
++   ]
++  },
++  "ɪ@2": {
++   "artic": {
++    "tbX": 3.764,
++    "tbY": 7.239,
++    "jaw": 0.514,
++    "lipAp": 1.094,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.07,
++    "larynx": -0.014,
++    "ttX": 6.533,
++    "ttY": 7.023,
++    "ttCurl": 0
++   },
++   "formants": [
++    434,
++    1920,
++    2587,
++    3652
++   ],
++   "target": [
++    435,
++    1910,
++    2640
++   ],
++   "err": [
++    -0.2,
++    0.5,
++    -2
++   ]
++  },
++  "ɛ@1": {
++   "artic": {
++    "tbX": 3.296,
++    "tbY": 6.316,
++    "jaw": 1.01,
++    "lipAp": 0.749,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.198,
++    "larynx": 0.03,
++    "ttX": 6.199,
++    "ttY": 6.262,
++    "ttCurl": 0
++   },
++   "formants": [
++    557,
++    1623,
++    2468,
++    3636
++   ],
++   "target": [
++    557,
++    1605,
++    2550
++   ],
++   "err": [
++    0,
++    1.1,
++    -3.2
++   ]
++  },
++  "æ@1": {
++   "artic": {
++    "tbX": 2.832,
++    "tbY": 5.965,
++    "jaw": 1.399,
++    "lipAp": 1.752,
++    "lipProt": 0.35,
++    "lipWidth": 1,
++    "root": -0.178,
++    "larynx": -0.007,
++    "ttX": 5.893,
++    "ttY": 5.806,
++    "ttCurl": 0.001
++   },
++   "formants": [
++    654,
++    1537,
++    2462,
++    3718
++   ],
++   "target": [
++    661,
++    1517,
++    2450
++   ],
++   "err": [
++    -1,
++    1.3,
++    0.5
++   ]
++  },
++  "æ@2": {
++   "artic": {
++    "tbX": 3.301,
++    "tbY": 5.799,
++    "jaw": 1.573,
++    "lipAp": 1.916,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.328,
++    "larynx": 0.221,
++    "ttX": 5.954,
++    "ttY": 5.6,
++    "ttCurl": 0.001
++   },
++   "formants": [
++    642,
++    1678,
++    2587,
++    3832
++   ],
++   "target": [
++    660,
++    1720,
++    2410
++   ],
++   "err": [
++    -2.7,
++    -2.4,
++    7.3
++   ]
++  },
++  "i@1": {
++   "artic": {
++    "tbX": 3.617,
++    "tbY": 7.838,
++    "jaw": 0.266,
++    "lipAp": 0.906,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.557,
++    "larynx": 0.191,
++    "ttX": 6.577,
++    "ttY": 7.455,
++    "ttCurl": 0
++   },
++   "formants": [
++    299,
++    2191,
++    2940,
++    3747
++   ],
++   "target": [
++    300,
++    2250,
++    2950
++   ],
++   "err": [
++    -0.2,
++    -2.6,
++    -0.3
++   ]
++  },
++  "u@1": {
++   "artic": {
++    "tbX": 2.72,
++    "tbY": 7.619,
++    "jaw": 0.13,
++    "lipAp": 0.265,
++    "lipProt": 1.4,
++    "lipWidth": 0.001,
++    "root": 0.486,
++    "larynx": 0.187,
++    "ttX": 6.354,
++    "ttY": 7.502,
++    "ttCurl": 0
++   },
++   "formants": [
++    332,
++    1049,
++    2237,
++    3722
++   ],
++   "target": [
++    330,
++    1050,
++    2300
++   ],
++   "err": [
++    0.5,
++    -0.1,
++    -2.7
++   ]
++  },
++  "e@1": {
++   "artic": {
++    "tbX": 3.722,
++    "tbY": 6.931,
++    "jaw": 0.656,
++    "lipAp": 1.142,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.004,
++    "larynx": -0.091,
++    "ttX": 6.467,
++    "ttY": 6.789,
++    "ttCurl": 0
++   },
++   "formants": [
++    480,
++    1830,
++    2533,
++    3615
++   ],
++   "target": [
++    480,
++    1800,
++    2600
++   ],
++   "err": [
++    0.1,
++    1.7,
++    -2.6
++   ]
++  },
++  "ɪ@3": {
++   "artic": {
++    "tbX": 3.915,
++    "tbY": 7.077,
++    "jaw": 0.492,
++    "lipAp": 0.388,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.018,
++    "larynx": -0.128,
++    "ttX": 6.586,
++    "ttY": 6.986,
++    "ttCurl": 0
++   },
++   "formants": [
++    416,
++    1839,
++    2519,
++    3582
++   ],
++   "target": [
++    415,
++    1800,
++    2600
++   ],
++   "err": [
++    0.1,
++    2.2,
++    -3.1
++   ]
+   }
+  },
+  "female": {
+@@ -1795,6 +2074,285 @@
+     0.9,
+     2.9
+    ]
++  },
++  "ɪ@1": {
++   "artic": {
++    "tbX": 3.718,
++    "tbY": 7.158,
++    "jaw": 0.478,
++    "lipAp": 0.395,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.165,
++    "larynx": 0.061,
++    "ttX": 6.532,
++    "ttY": 7.027,
++    "ttCurl": 0
++   },
++   "formants": [
++    487,
++    2141,
++    2873,
++    4193
++   ],
++   "target": [
++    487,
++    2128,
++    2950
++   ],
++   "err": [
++    0,
++    0.6,
++    -2.6
++   ]
++  },
++  "ɪ@2": {
++   "artic": {
++    "tbX": 3.765,
++    "tbY": 7.281,
++    "jaw": 0.482,
++    "lipAp": 0.928,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.031,
++    "larynx": -0.044,
++    "ttX": 6.544,
++    "ttY": 7.067,
++    "ttCurl": 0
++   },
++   "formants": [
++    485,
++    2265,
++    2963,
++    4246
++   ],
++   "target": [
++    485,
++    2245,
++    3000
++   ],
++   "err": [
++    0.1,
++    0.9,
++    -1.2
++   ]
++  },
++  "ɛ@1": {
++   "artic": {
++    "tbX": 3.143,
++    "tbY": 6.447,
++    "jaw": 1.018,
++    "lipAp": 1.426,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.09,
++    "larynx": 0.035,
++    "ttX": 6.15,
++    "ttY": 6.302,
++    "ttCurl": 0
++   },
++   "formants": [
++    672,
++    1933,
++    2864,
++    4303
++   ],
++   "target": [
++    671,
++    1930,
++    2900
++   ],
++   "err": [
++    0.1,
++    0.2,
++    -1.3
++   ]
++  },
++  "æ@1": {
++   "artic": {
++    "tbX": 2.509,
++    "tbY": 6.109,
++    "jaw": 1.438,
++    "lipAp": 1.785,
++    "lipProt": 0.221,
++    "lipWidth": 1,
++    "root": -0.177,
++    "larynx": -0.055,
++    "ttX": 5.778,
++    "ttY": 5.822,
++    "ttCurl": 0.001
++   },
++   "formants": [
++    757,
++    1711,
++    2775,
++    4411
++   ],
++   "target": [
++    774,
++    1668,
++    2800
++   ],
++   "err": [
++    -2.1,
++    2.6,
++    -0.9
++   ]
++  },
++  "æ@2": {
++   "artic": {
++    "tbX": 2.789,
++    "tbY": 5.913,
++    "jaw": 1.527,
++    "lipAp": 1.981,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.5,
++    "larynx": 1.033,
++    "ttX": 5.822,
++    "ttY": 5.677,
++    "ttCurl": 0
++   },
++   "formants": [
++    793,
++    1982,
++    3035,
++    4457
++   ],
++   "target": [
++    860,
++    2050,
++    2850
++   ],
++   "err": [
++    -7.8,
++    -3.3,
++    6.5
++   ]
++  },
++  "i@1": {
++   "artic": {
++    "tbX": 3.715,
++    "tbY": 7.794,
++    "jaw": 0.34,
++    "lipAp": 0.972,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.421,
++    "larynx": 0.561,
++    "ttX": 6.58,
++    "ttY": 7.373,
++    "ttCurl": 0
++   },
++   "formants": [
++    367,
++    2629,
++    3268,
++    4524
++   ],
++   "target": [
++    370,
++    2700,
++    3300
++   ],
++   "err": [
++    -0.7,
++    -2.6,
++    -1
++   ]
++  },
++  "u@1": {
++   "artic": {
++    "tbX": 2.61,
++    "tbY": 7.621,
++    "jaw": 0.117,
++    "lipAp": 0.316,
++    "lipProt": 1.4,
++    "lipWidth": 0.317,
++    "root": 0.331,
++    "larynx": 0.117,
++    "ttX": 6.324,
++    "ttY": 7.518,
++    "ttCurl": 0.002
++   },
++   "formants": [
++    392,
++    1295,
++    2670,
++    4484
++   ],
++   "target": [
++    390,
++    1300,
++    2700
++   ],
++   "err": [
++    0.4,
++    -0.4,
++    -1.1
++   ]
++  },
++  "e@1": {
++   "artic": {
++    "tbX": 3.619,
++    "tbY": 7.209,
++    "jaw": 0.67,
++    "lipAp": 1.209,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.02,
++    "larynx": 0.058,
++    "ttX": 6.43,
++    "ttY": 6.874,
++    "ttCurl": 0
++   },
++   "formants": [
++    524,
++    2231,
++    2918,
++    4262
++   ],
++   "target": [
++    525,
++    2230,
++    2950
++   ],
++   "err": [
++    -0.2,
++    0.1,
++    -1.1
++   ]
++  },
++  "ɪ@3": {
++   "artic": {
++    "tbX": 3.826,
++    "tbY": 7.307,
++    "jaw": 0.496,
++    "lipAp": 0.635,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": 0.047,
++    "larynx": -0.038,
++    "ttX": 6.558,
++    "ttY": 7.064,
++    "ttCurl": 0
++   },
++   "formants": [
++    466,
++    2266,
++    2960,
++    4225
++   ],
++   "target": [
++    465,
++    2250,
++    3000
++   ],
++   "err": [
++    0.1,
++    0.7,
++    -1.3
++   ]
+   }
+  },
+  "child": {
+@@ -2669,6 +3227,276 @@
+     1.2,
+     6.4
+    ]
++  },
++  "ɪ@1": {
++   "artic": {
++    "tbX": 3.218,
++    "tbY": 7.653,
++    "jaw": 0.416,
++    "lipAp": 0.285,
++    "lipProt": 0.355,
++    "lipWidth": 0.543,
++    "root": -0.186,
++    "larynx": -0.123,
++    "ttX": 6.404,
++    "ttY": 7.255,
++    "ttCurl": 0
++   },
++   "formants": [
++    529,
++    2251,
++    3333
++   ],
++   "target": [
++    529,
++    2246,
++    3297
++   ],
++   "err": [
++    0,
++    0.2,
++    1.1
++   ]
++  },
++  "ɪ@2": {
++   "artic": {
++    "tbX": 3.32,
++    "tbY": 7.676,
++    "jaw": 0.475,
++    "lipAp": 0.347,
++    "lipProt": 0.352,
++    "lipWidth": 0.547,
++    "root": -0.068,
++    "larynx": -0.052,
++    "ttX": 6.414,
++    "ttY": 7.211,
++    "ttCurl": 0
++   },
++   "formants": [
++    520,
++    2399,
++    3383
++   ],
++   "target": [
++    520,
++    2397,
++    3347
++   ],
++   "err": [
++    0,
++    0.1,
++    1.1
++   ]
++  },
++  "ɛ@1": {
++   "artic": {
++    "tbX": 2.815,
++    "tbY": 6.937,
++    "jaw": 0.884,
++    "lipAp": 0.622,
++    "lipProt": 0.364,
++    "lipWidth": 0.53,
++    "root": -0.206,
++    "larynx": -0.228,
++    "ttX": 6.106,
++    "ttY": 6.59,
++    "ttCurl": 0
++   },
++   "formants": [
++    720,
++    2036,
++    3332
++   ],
++   "target": [
++    719,
++    2023,
++    3240
++   ],
++   "err": [
++    0.2,
++    0.6,
++    2.9
++   ]
++  },
++  "æ@1": {
++   "artic": {
++    "tbX": 3.022,
++    "tbY": 6.759,
++    "jaw": 1.284,
++    "lipAp": 0.936,
++    "lipProt": 0.368,
++    "lipWidth": 0.53,
++    "root": -0.396,
++    "larynx": -0.303,
++    "ttX": 6.001,
++    "ttY": 6.18,
++    "ttCurl": 0
++   },
++   "formants": [
++    740,
++    2174,
++    3334
++   ],
++   "target": [
++    741,
++    2156,
++    3223
++   ],
++   "err": [
++    -0.1,
++    0.8,
++    3.5
++   ]
++  },
++  "æ@2": {
++   "artic": {
++    "tbX": 2.573,
++    "tbY": 6.185,
++    "jaw": 1.608,
++    "lipAp": 2,
++    "lipProt": 0,
++    "lipWidth": 1,
++    "root": -0.76,
++    "larynx": 0.297,
++    "ttX": 5.72,
++    "ttY": 5.703,
++    "ttCurl": 0
++   },
++   "formants": [
++    946,
++    2260,
++    3545
++   ],
++   "target": [
++    1010,
++    2320,
++    3320
++   ],
++   "err": [
++    -6.4,
++    -2.6,
++    6.8
++   ]
++  },
++  "i@1": {
++   "artic": {
++    "tbX": 3.817,
++    "tbY": 7.797,
++    "jaw": 0.079,
++    "lipAp": 0.12,
++    "lipProt": 0.353,
++    "lipWidth": 0.537,
++    "root": 0.314,
++    "larynx": 0.041,
++    "ttX": 6.699,
++    "ttY": 7.613,
++    "ttCurl": 0.001
++   },
++   "formants": [
++    403,
++    3022,
++    3558
++   ],
++   "target": [
++    400,
++    3000,
++    3650
++   ],
++   "err": [
++    0.6,
++    0.7,
++    -2.5
++   ]
++  },
++  "u@1": {
++   "artic": {
++    "tbX": 2.693,
++    "tbY": 7.754,
++    "jaw": 0.095,
++    "lipAp": 0.147,
++    "lipProt": 0.599,
++    "lipWidth": 0.01,
++    "root": -0.596,
++    "larynx": -0.396,
++    "ttX": 6.356,
++    "ttY": 7.582,
++    "ttCurl": 0.001
++   },
++   "formants": [
++    433,
++    1398,
++    3098
++   ],
++   "target": [
++    430,
++    1400,
++    3000
++   ],
++   "err": [
++    0.7,
++    -0.2,
++    3.3
++   ]
++  },
++  "e@1": {
++   "artic": {
++    "tbX": 3.23,
++    "tbY": 7.556,
++    "jaw": 0.575,
++    "lipAp": 0.4,
++    "lipProt": 0.358,
++    "lipWidth": 0.539,
++    "root": -0.296,
++    "larynx": -0.192,
++    "ttX": 6.35,
++    "ttY": 7.08,
++    "ttCurl": 0
++   },
++   "formants": [
++    569,
++    2296,
++    3297
++   ],
++   "target": [
++    569,
++    2289,
++    3211
++   ],
++   "err": [
++    0,
++    0.3,
++    2.7
++   ]
++  },
++  "ɪ@3": {
++   "artic": {
++    "tbX": 3.318,
++    "tbY": 7.728,
++    "jaw": 0.455,
++    "lipAp": 0.328,
++    "lipProt": 0.353,
++    "lipWidth": 0.546,
++    "root": -0.081,
++    "larynx": -0.073,
++    "ttX": 6.42,
++    "ttY": 7.247,
++    "ttCurl": 0
++   },
++   "formants": [
++    500,
++    2402,
++    3369
++   ],
++   "target": [
++    500,
++    2400,
++    3350
++   ],
++   "err": [
++    0,
++    0.1,
++    0.6
++   ]
+   }
+  }
+ }
+\ No newline at end of file
+diff --git a/crates/chimera/src/phonetics/vowel_data.rs b/crates/chimera/src/phonetics/vowel_data.rs
+index ee3a357..9147caa 100644
+--- a/crates/chimera/src/phonetics/vowel_data.rs
++++ b/crates/chimera/src/phonetics/vowel_data.rs
+@@ -101,3 +101,25 @@ pub static VOWELS: &[VowelRef] = &[
+     // Key is ɑ + U+0320 (retracted), leaving English /ɑ/ untouched.
+     vref("ɑ̠", "Finnish a (open back)", [700.0, 1180.0, 2550.0], Some([790.0, 1340.0, 2700.0]), None, false, 1.0, 0.95),
+ ];
++
++/// Side experiment: variants of English vowels, "<vowel>@<n>", for the knobs IH_ALT / EH_ALT / AE_ALT (planner.rs).
++/// They are not in `VOWELS`, so nothing lists or parses them; `chimera calibrate vowels` fits them as well.
++/// @1: the vowel as real speakers say it in running speech (side/vowel_formants.py: medians at the vowel's
++/// middle over 250 TSP sentences per sex, 100-150 tokens; F3 a little under Hillenbrand's; the child's values are
++/// its Hillenbrand ones moved by the men's ratio). ɪ@2 is half way from Hillenbrand's to those. æ@2 is Peterson &
++/// Barney's (1952) "had": Hillenbrand's Michigan speakers raise it (women 669 / 2349, above their own /ɛ/).
++#[rustfmt::skip]
++pub static VOWEL_VARIANTS: &[VowelRef] = &[
++    vref("ɪ@1", "hid, running speech", [442.0, 1790.0, 2600.0], Some([487.0, 2128.0, 2950.0]), Some([529.0, 2246.0, 3297.0]), false, 0.2, 0.3),
++    vref("ɪ@2", "hid, half way", [435.0, 1910.0, 2640.0], Some([485.0, 2245.0, 3000.0]), Some([520.0, 2397.0, 3347.0]), false, 0.2, 0.2),
++    vref("ɛ@1", "head, running speech", [557.0, 1605.0, 2550.0], Some([671.0, 1930.0, 2900.0]), Some([719.0, 2023.0, 3240.0]), false, 0.55, 0.2),
++    vref("æ@1", "had, running speech", [661.0, 1517.0, 2450.0], Some([774.0, 1668.0, 2800.0]), Some([741.0, 2156.0, 3223.0]), false, 0.8, 0.3),
++    vref("æ@2", "had, Peterson & Barney", [660.0, 1720.0, 2410.0], Some([860.0, 2050.0, 2850.0]), Some([1010.0, 2320.0, 3320.0]), false, 0.8, 0.15),
++    // closer close vowels: spoken, the fitted /i u/ read F1 +40 to +55 Hz above their targets, and Hillenbrand's
++    // are more open than the TSP speakers' to begin with (men 323 / 339, women 348-382 / 391)
++    vref("i@1", "heed, closer", [300.0, 2250.0, 2950.0], Some([370.0, 2700.0, 3300.0]), Some([400.0, 3000.0, 3650.0]), false, 0.0, 0.0),
++    vref("u@1", "who'd, closer", [330.0, 1050.0, 2300.0], Some([390.0, 1300.0, 2700.0]), Some([430.0, 1400.0, 3000.0]), true, 0.0, 1.0),
++    // the start of /eɪ/ where real speakers start it (the first fifth of the vowel), and a central /ɪ/ aimed lower
++    vref("e@1", "hayed, its start in running speech", [480.0, 1800.0, 2600.0], Some([525.0, 2230.0, 2950.0]), Some([569.0, 2289.0, 3211.0]), false, 0.3, 0.2),
++    vref("ɪ@3", "hid, running speech, closer", [415.0, 1800.0, 2600.0], Some([465.0, 2250.0, 3000.0]), Some([500.0, 2400.0, 3350.0]), false, 0.2, 0.3),
++];
 diff --git a/crates/chimera/src/side.rs b/crates/chimera/src/side.rs
 new file mode 100644
-index 0000000..815d2d8
+index 0000000..f03c3f4
 --- /dev/null
 +++ b/crates/chimera/src/side.rs
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,75 @@
 +//! Side-build experiment knobs (TF2Speech's experiment copy of the engine; not part of a release).
 +//!
 +//! A number read once from the environment as `CHIMERA_X_<NAME>`, so one build can be scored with several
@@ -1514,6 +3146,31 @@ index 0000000..815d2d8
 +    })
 +}
 +
++/// Read the knobs now (from `planner::init`, which every `Engine` and the realtime tests call first), so the
++/// table is never built on an audio thread: reading the environment allocates.
++pub fn init() {
++    table();
++}
++
++/// The knob whose name is `parts` joined ("SH_TTY_" + "M"), without allocating: the name is put together on the
++/// stack. A name longer than 64 bytes is never a knob.
++pub fn xk(parts: &[&str], default: f64) -> f64 {
++    let mut buf = [0u8; 64];
++    let mut n = 0;
++    for p in parts {
++        let b = p.as_bytes();
++        if n + b.len() > buf.len() {
++            return default;
++        }
++        buf[n..n + b.len()].copy_from_slice(b);
++        n += b.len();
++    }
++    match std::str::from_utf8(&buf[..n]) {
++        Ok(name) => x(name, default),
++        Err(_) => default,
++    }
++}
++
 +/// The knob `name`, or `default` when the environment does not set it.
 +pub fn x(name: &str, default: f64) -> f64 {
 +    table().get(name).copied().unwrap_or(default)
@@ -1523,11 +3180,200 @@ index 0000000..815d2d8
 +pub fn on(name: &str) -> bool {
 +    x(name, 0.0) != 0.0
 +}
+diff --git a/crates/chimera/src/sources/glottis.rs b/crates/chimera/src/sources/glottis.rs
+index 25c3f99..f39a0f1 100644
+--- a/crates/chimera/src/sources/glottis.rs
++++ b/crates/chimera/src/sources/glottis.rs
+@@ -48,6 +48,8 @@ pub struct GlottisParams {
+     /// bifurcation 0..1: a logistic map drives per-cycle period and amplitude. Rising values walk
+     /// through period doubling (subharmonics, ~0.3), period four (~0.55) into deterministic chaos (>0.62).
+     pub chaos: f64,
++    /// side: the closing corner rounded off above this frequency (Hz); 0 = the GLOT_FA_HZ knob decides
++    pub round_hz: f64,
+ }
+ 
+ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
+@@ -69,6 +71,7 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
+     diplophonia: 0.0,
+     closure: 0.0,
+     chaos: 0.0,
++    round_hz: 0.0,
+ };
+ 
+ #[derive(Clone, Debug)]
+@@ -105,6 +108,14 @@ pub struct ParametricGlottis {
+     closure_sm: f64,
+     amp_sm: f64,
+     sm_coef: f64,
++    /// side experiment (GLOT_FA_HZ): the return phase's low-pass, read at the first sample, and its two states
++    fa_coef: Option<f64>,
++    pulse_lp1: f64,
++    pulse_lp2: f64,
++    /// GLOT_FA_POLES = 4: two more poles, for a steeper fall above the corner
++    pulse_lp3: f64,
++    pulse_lp4: f64,
++    fa_poles: Option<f64>,
+ }
+ 
+ impl ParametricGlottis {
+@@ -135,6 +146,12 @@ impl ParametricGlottis {
+             closure_sm: 0.0,
+             amp_sm: 0.0,
+             sm_coef: 1.0 - exp(-1.0 / (0.004 * fs)),
++            fa_coef: None,
++            pulse_lp1: 0.0,
++            pulse_lp2: 0.0,
++            pulse_lp3: 0.0,
++            pulse_lp4: 0.0,
++            fa_poles: None,
+         }
+     }
+ 
+@@ -218,6 +235,25 @@ impl ParametricGlottis {
+                 pulse += 0.55 * smoothstep(0.3, 0.8, p.fry) * shape(ph2, oq * 0.8, p.skew, p.closure_sharpness);
+             }
+         }
++        // side experiment: the closing corner rounded off (see the struct's fa_coef)
++        let fs = self.fs;
++        let global = *self.fa_coef.get_or_insert_with(|| {
++            let hz = crate::side::x("GLOT_FA_HZ", 0.0);
++            if hz > 0.0 { 1.0 - exp(-TAU * hz / fs) } else { 1.0 }
++        });
++        // the voice's own rounding (source.roundHz) goes before the knob, and has four poles
++        let own = p.round_hz > 0.0;
++        let fa = if own { 1.0 - exp(-TAU * p.round_hz / fs) } else { global };
++        if fa < 1.0 {
++            self.pulse_lp1 += fa * (pulse - self.pulse_lp1);
++            self.pulse_lp2 += fa * (self.pulse_lp1 - self.pulse_lp2);
++            pulse = self.pulse_lp2;
++            if own || *self.fa_poles.get_or_insert_with(|| crate::side::x("GLOT_FA_POLES", 2.0)) >= 4.0 {
++                self.pulse_lp3 += fa * (pulse - self.pulse_lp3);
++                self.pulse_lp4 += fa * (self.pulse_lp3 - self.pulse_lp4);
++                pulse = self.pulse_lp4;
++            }
++        }
+         let effort_scale = 0.45 + 0.75 * p.effort;
+         let sc = self.sm_coef;
+         self.amp_sm += sc * (p.amplitude * effort_scale - self.amp_sm);
 diff --git a/crates/chimera/src/voice/human_airway.rs b/crates/chimera/src/voice/human_airway.rs
-index 8c934a5..5256b83 100644
+index 8c934a5..31a969b 100644
 --- a/crates/chimera/src/voice/human_airway.rs
 +++ b/crates/chimera/src/voice/human_airway.rs
-@@ -330,11 +330,16 @@ impl HumanAirway {
+@@ -102,6 +102,13 @@ pub struct HumanAirway {
+     base: Option<[Vec<f64>; 4]>,
+     base_dt: f64,
+     noise_list: Vec<NoiseSpec>,
++    /// side experiment: how far the lower lip is tucked under the teeth right now (0..1), for LABDENT_GAIN
++    lab_now: f64,
++    /// side experiment: 1 while the folds are held apart for a voiceless sound (what set_wall_tense was last given)
++    tense_now: f64,
++    /// side experiment (WALL_TENSE_MS): the walls' own, smoothed tenseness, and the knob read once
++    wall_tense_sm: Option<f64>,
++    wall_tense_ms: Option<f64>,
+     scratch_frame: HumanFrame,
+ }
+ 
+@@ -120,8 +127,26 @@ impl HumanAirway {
+ 
+         let tr_len = 12.0 * k;
+         let trachea = net.add_tube(TubeSpec::new("trachea", js_max(6.0, (tr_len / js_max(dx_min, 0.9 * k)).floor()) as usize, tr_len, Area::Uniform(2.5 * k * k)).wall(Some(WALL_TRACHEA)));
+-        let pharynx = net.add_tube(TubeSpec::new("pharynx", n_ph, 8.8 * k, Area::Uniform(3.0 * k * k)).wall(Some(WALL_SOFT)).radiating(0.25).perimeter(1.25));
+-        let oral = net.add_tube(TubeSpec::new("oral", n_or, 8.3 * k, Area::Uniform(3.0 * k * k)).wall(Some(WALL_SOFT)).radiating(0.25).perimeter(1.5));
++        // side experiment: how stiff the tract's soft walls are. 3.0e5 dyn/cm3 is several times the published values
++        // (6.67e4: Titze, Palaparthi & Smith 2014 after Ishizaka, French & Flanagan 1975; 3.9e4 men, 2.1e4 women:
++        // Hanna et al. 2016). A stiff wall takes up little air behind a closure, so the mouth's pressure reaches the
++        // lungs' within 17 ms and a voiced stop's closure goes silent (the author's lead 20). WALL_K / WALL_R /
++        // WALL_M set stiffness (dyn/cm3), resistance (dyn.s/cm3) and mass (g/cm2) for pharynx, mouth and piriform.
++        let soft_wall = crate::physics::WallParams {
++            mass: crate::side::x("WALL_M", WALL_SOFT.mass),
++            resistance: crate::side::x("WALL_R", WALL_SOFT.resistance),
++            // Hanna's values differ by sex (3.9e4 men, 2.1e4 women): WALL_K_F for the female body, WALL_K_C the child's
++            stiffness: {
++                let all = crate::side::x("WALL_K", WALL_SOFT.stiffness);
++                match body.name {
++                    "Adult female" => crate::side::x("WALL_K_F", all),
++                    "Child" => crate::side::x("WALL_K_C", all),
++                    _ => all,
++                }
++            },
++        };
++        let pharynx = net.add_tube(TubeSpec::new("pharynx", n_ph, 8.8 * k, Area::Uniform(3.0 * k * k)).wall(Some(soft_wall)).radiating(0.25).perimeter(1.25));
++        let oral = net.add_tube(TubeSpec::new("oral", n_or, 8.3 * k, Area::Uniform(3.0 * k * k)).wall(Some(soft_wall)).radiating(0.25).perimeter(1.5));
+         let na_len = 11.4 * k;
+         let n_na = js_max(8.0, (na_len / js_max(dx_min, 0.5 * k)).floor()) as usize;
+         let na_areas: Vec<f64> = (0..n_na)
+@@ -143,7 +168,7 @@ impl HumanAirway {
+         // three sections where they fit the time step: a child's 1.5 cm fossa in a 64 kHz airway
+         // (a 16 or 32 kHz device) had 0.49 cm sections, Courant number 1.09, and the voice rang 3x loud
+         let n_fo = js_max(1.0, js_min(3.0, (2.0 * k / dx_min).floor())) as usize;
+-        let fossa = net.add_tube(TubeSpec::new("piriform", n_fo, 2.0 * k, Area::Uniform(0.9 * k * k)).wall(Some(WALL_SOFT)).perimeter(1.3));
++        let fossa = net.add_tube(TubeSpec::new("piriform", n_fo, 2.0 * k, Area::Uniform(0.9 * k * k)).wall(Some(soft_wall)).perimeter(1.3));
+ 
+         let lungs = net.add_pressure_node("lungs");
+         let tr_a = 2.5 * k * k;
+@@ -165,6 +190,22 @@ impl HumanAirway {
+         let rad_lips = net.add_radiation(oral.last_node());
+         let rad_nose = net.add_radiation(nasal.last_node());
+         net.finalize();
++        // side experiment: tense walls for voiceless sounds, lax for the rest (Ishizaka, French & Flanagan 1975
++        // measured the cheek tense and relaxed; 3.0e5 is about their tense value). A speaker stiffens the walls
++        // for /p t k s f/ so pressure builds fast, and lets them give for /b d g/ so the voice can go on behind
++        // the closure. WALL_LAX_K (dyn/cm3; _F and _C per body) is what the soft walls fall to when lax; without
++        // it nothing changes. HumanVoice sets the tension from the folds' scored opening every control step.
++        let lax_all = crate::side::x("WALL_LAX_K", f64::NAN);
++        let lax_k = match body.name {
++            "Adult female" => crate::side::x("WALL_LAX_K_F", lax_all),
++            "Child" => crate::side::x("WALL_LAX_K_C", lax_all),
++            _ => lax_all,
++        };
++        if !lax_k.is_nan() {
++            for t in [pharynx, oral, fossa] {
++                net.set_tube_wall_lax(t, lax_k / soft_wall.stiffness);
++            }
++        }
+         HumanAirway {
+             net,
+             tract,
+@@ -203,6 +244,10 @@ impl HumanAirway {
+             base: None,
+             base_dt: 0.0,
+             noise_list: Vec::with_capacity(8),
++            lab_now: 0.0,
++            tense_now: 1.0,
++            wall_tense_sm: None,
++            wall_tense_ms: None,
+             scratch_frame: HumanFrame::with_capacity(),
+         }
+     }
+@@ -214,6 +259,19 @@ impl HumanAirway {
+     }
+ 
+     /// Geometry → targets for the next block. `dt > 0` enables slew limiting.
++    /// side experiment: 1 = the soft walls tense, 0 = lax (see `new`)
++    pub fn set_wall_tense(&mut self, tense: f64, dt: f64) {
++        self.tense_now = tense;
++        // WALL_TENSE_MS: the walls follow with this time constant (0 = at once)
++        let ms = *self.wall_tense_ms.get_or_insert_with(|| crate::side::x("WALL_TENSE_MS", 0.0));
++        let now = match self.wall_tense_sm {
++            Some(s) if ms > 0.0 && dt > 0.0 => s + (1.0 - crate::math::exp(-dt * 1000.0 / ms)) * (tense - s),
++            _ => tense,
++        };
++        self.wall_tense_sm = Some(now);
++        self.net.set_wall_tense(now);
++    }
++
+     pub fn apply(&mut self, a: &HumanArtic, dt: f64) -> &HumanFrame {
+         if dt > 0.0 {
+             let base = self.base.get_or_insert_with(|| [vec![0.0; self.n_ph], vec![0.0; self.n_or], vec![0.0; self.n_ph], vec![0.0; self.n_or]]);
+@@ -223,6 +281,7 @@ impl HumanAirway {
+             base[3].copy_from_slice(&self.or_min);
+         }
+         self.base_dt = dt;
++        self.lab_now = a.labiodental.clamp(0.0, 1.0);
+         self.commit(a, dt)
+     }
+ 
+@@ -330,11 +389,16 @@ impl HumanAirway {
  
      /// Register turbulence sources: glottis, narrowest supraglottal constriction, teeth obstacle.
      fn update_noise(&mut self, f: &HumanFrame) {
@@ -1546,7 +3392,7 @@ index 8c934a5..5256b83 100644
          // narrowest open point in pharynx+oral (global position index p over concatenated tubes)
          let (n_ph, n_or) = (self.n_ph, self.n_or);
          let mut min_a = f64::INFINITY;
-@@ -371,15 +376,34 @@ impl HumanAirway {
+@@ -371,15 +435,68 @@ impl HumanAirway {
              let fwd = to_branch((n_tot - 2).min(min_i + off));
              let bwd = to_branch(0.max(min_i - off));
              if src >= 0 && fwd >= 0 && bwd >= 0 {
@@ -1561,14 +3407,45 @@ index 8c934a5..5256b83 100644
 +                // _GAIN scale this source there and _TOP set its band's top (Hz).
 +                let w_dental = smooth(crate::side::x("DENTAL_LO", 0.4), crate::side::x("DENTAL_LO", 0.4) + 0.3, behind) * (1.0 - smooth(1.3, 1.6, behind));
 +                let w_labial = 1.0 - smooth(-0.2, 0.2, behind);
-+                let place_gain = (1.0 + (crate::side::x("DENTAL_GAIN", 1.0) - 1.0) * w_dental) * (1.0 + (crate::side::x("LABIAL_GAIN", 1.0) - 1.0) * w_labial);
++                // LABDENT_GAIN (LABDENT_GAIN_F / _C per body): the channel's noise while the lip is tucked under the teeth
++                // and the folds are held apart (/f/, not /v/, whose hiss is already louder than a real /v/'s). With the front space at 1.3 cm the /f/ has a real /f/'s colour only when this source is
++                // above the breath noise: at x2 the male /f/ reads -25.6 dB, 4.7 kHz, -0.2 dB above 4 kHz (real men
++                // -26.0, 4.5, -0.8); the place weights above do not reach it (its narrowest point is not ahead of the teeth).
++                // TH_GAIN (TH_GAIN_F / _C per body): the same for the voiceless dental /θ/ alone (DENTAL_GAIN also takes
++                // /ð/, and turned "the" into "t"). The female /θ/ is 10 dB under real women's.
++                let th_all = crate::side::x("TH_GAIN", 1.0);
++                let th_gain = match self.body.name {
++                    "Adult female" => crate::side::x("TH_GAIN_F", th_all),
++                    "Child" => crate::side::x("TH_GAIN_C", th_all),
++                    _ => th_all,
++                };
++                let lab_all = crate::side::x("LABDENT_GAIN", 1.0);
++                let lab_gain = match self.body.name {
++                    "Adult female" => crate::side::x("LABDENT_GAIN_F", lab_all),
++                    "Child" => crate::side::x("LABDENT_GAIN_C", lab_all),
++                    _ => lab_all,
++                };
++                let place_gain = (1.0 + (crate::side::x("DENTAL_GAIN", 1.0) - 1.0) * w_dental) * (1.0 + (crate::side::x("LABIAL_GAIN", 1.0) - 1.0) * w_labial)
++                    * (1.0 + (lab_gain - 1.0) * self.lab_now * self.tense_now) // /f/ only: /v/'s folds are not held apart
++                    * (1.0 + (th_gain - 1.0) * w_dental * self.tense_now * (1.0 - self.lab_now));
 +                // DENTAL_BREATH scales the breath noise from the glottis while the channel is at the teeth (it
 +                // reaches the lips through a /θ/ nearly unfiltered and tilts it toward /s/)
 +                if let Some(breath) = list.first_mut() {
 +                    breath.gain *= 1.0 + (crate::side::x("DENTAL_BREATH", 1.0) - 1.0) * w_dental * w_area;
 +                }
 +                let top0 = crate::side::x("CONSTR_TOP", 2600.0);
-+                let top = top0 + (crate::side::x("DENTAL_TOP", top0) - top0) * w_dental + (crate::side::x("LABIAL_TOP", top0) - top0) * w_labial;
++                // LABDENT_TOP (Hz): the band top of the channel's noise while the lip is at the teeth and the folds are apart
++                // (/f/). Raising LABDENT_GAIN alone darkens the f (centre 4.7 -> 3.7 kHz; real 4.5-4.9), as this source
++                // stops at 2.6 kHz.
++                let top = top0 + (crate::side::x("DENTAL_TOP", top0) - top0) * w_dental + (crate::side::x("LABIAL_TOP", top0) - top0) * w_labial
++                    + ({
++                        let all = crate::side::x("LABDENT_TOP", top0);
++                        match self.body.name {
++                            "Adult female" => crate::side::x("LABDENT_TOP_F", all),
++                            "Child" => crate::side::x("LABDENT_TOP_C", all),
++                            _ => all,
++                        }
++                    } - top0) * self.lab_now * self.tense_now;
 +                list.push(NoiseSpec::new(src as usize, fwd as usize, bwd as usize, g.constriction * crate::side::x("CONSTR_GAIN", 1.0) * place_gain * w_area).band(top, crate::side::x("CONSTR_HP", 350.0)));
 +                // obstacle source: a narrow anterior jet impinging on the incisors (sibilants)
                  // a jet that leaves its channel at the teeth doesn't strike them: /θ/'s narrowest section
@@ -1577,14 +3454,18 @@ index 8c934a5..5256b83 100644
 +                let w_dist = smooth(crate::side::x("DIST_IN_LO", 1.0), crate::side::x("DIST_IN_HI", 1.5), behind)
 +                    * (1.0 - smooth(crate::side::x("DIST_OUT_LO", 2.6), crate::side::x("DIST_OUT_HI", 4.0), behind));
                  let w_jet = 1.0 - smooth(0.2 * k2, 0.5 * k2, min_a);
-                 let wt = w_dist * w_jet;
+-                let wt = w_dist * w_jet;
++                // side experiment: TH_TEETH (0..1) leaves this much of the tooth noise while the channel is at the dental
++                // place and the folds are held apart (/θ/). The tooth noise is /s/'s; leaking into /θ/ it gives it
++                // /s/'s colour (+10 dB above 4 kHz where a real /θ/ has +3). /s/ itself sits further back (w_dental 0).
++                let wt = w_dist * w_jet * (1.0 - (1.0 - crate::side::x("TH_TEETH", 1.0)) * w_dental * self.tense_now * (1.0 - self.lab_now));
 +                if crate::side::on("NOISE_LOG") && wt <= 1e-3 {
 +                    eprintln!("constr min_a={:.4} behind={:.3} w_area={:.3} w_dist={:.3} w_jet={:.3}", min_a, behind, w_area, w_dist, w_jet);
 +                }
                  if wt > 1e-3 {
                      let teeth_i = n_ph_i + js_min((n_or - 2) as f64, js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or))) as isize;
                      let tb = to_branch(teeth_i);
-@@ -393,9 +417,12 @@ impl HumanAirway {
+@@ -393,9 +510,12 @@ impl HumanAirway {
                          let v_jet = self.net.u[src as usize].abs() / a_jet;
                          let d_jet = 2.0 * sqrt(a_jet / PI);
                          let eddy = js_max(d_jet, JET_SPREAD * (f.teeth_s - s_min));
@@ -1599,3 +3480,79 @@ index 8c934a5..5256b83 100644
                      }
                  }
              }
+diff --git a/crates/chimera/src/voice/human_voice.rs b/crates/chimera/src/voice/human_voice.rs
+index a0db552..3030153 100644
+--- a/crates/chimera/src/voice/human_voice.rs
++++ b/crates/chimera/src/voice/human_voice.rs
+@@ -40,6 +40,11 @@ pub struct VoiceSource {
+     /// the model can, so there is little room to darken and a lot to brighten.
+     #[serde(default = "default_brightness")]
+     pub brightness: f64,
++    /// side: the corner where the folds close is rounded off above this frequency (Hz; 0 = not). Lets
++    /// `brightness` lift 1-4 kHz, which a real man's vowels have 12 dB more of, without lifting 4-8 kHz as much
++    /// (glottis.rs; the knob GLOT_FA_HZ does the same for every voice at once).
++    #[serde(default)]
++    pub round_hz: f64,
+ }
+ 
+ fn default_brightness() -> f64 {
+@@ -48,7 +53,7 @@ fn default_brightness() -> f64 {
+ 
+ /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
+ /// its 0.8 (hill-climb log, experiment 30).
+-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25 };
++pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, round_hz: 0.0 };
+ 
+ /// Default (and minimum) pitch glide time constant while a score controls pitch (s).
+ pub const SCORE_GLIDE: f64 = 0.03;
+@@ -88,6 +93,8 @@ pub struct SourcePatch {
+     pub voiced: Option<bool>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub brightness: Option<f64>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub round_hz: Option<f64>,
+ }
+ 
+ impl SourcePatch {
+@@ -99,13 +106,13 @@ impl SourcePatch {
+         macro_rules! set {
+             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
+         }
+-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness);
++        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, round_hz);
+     }
+     pub fn merge(&mut self, o: &SourcePatch) {
+         macro_rules! set {
+             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
+         }
+-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness);
++        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, round_hz);
+     }
+     pub fn from_source(s: &VoiceSource) -> Self {
+         SourcePatch {
+@@ -121,6 +128,7 @@ impl SourcePatch {
+             drift: Some(s.drift),
+             voiced: Some(s.voiced),
+             brightness: Some(s.brightness),
++            round_hz: Some(s.round_hz),
+         }
+     }
+ }
+@@ -420,6 +428,7 @@ impl HumanVoice {
+         let by_tension = 0.4 * s.tension + 1.375 * js_max(0.0, s.tension - 0.6);
+         g.closure_sharpness = clamp(by_tension + 0.8 * bright, 0.0, 1.0);
+         g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright;
++        g.round_hz = s.round_hz;
+         g.fry = s.fry;
+         // Jitter of a healthy, trained voice at the default roughness (0.1): about 0.45 %, well
+         // under the clinical threshold (MDVP: 1.04 %).
+@@ -539,6 +548,9 @@ impl HumanVoice {
+             let ab = b[ControlKey::ABDUCTION.index()];
+             let ab_act = if ab.weight > 0.0 { js_min(1.0, ab.weight / 2.0) } else { 0.0 };
+             gp.abduction = self.base_abduction + ab.value * ab_act * k2;
++            // side experiment: the tract's soft walls are tense while the folds are held apart, lax otherwise
++            let (lo, hi) = (crate::side::x("WALL_TENSE_LO", 0.12), crate::side::x("WALL_TENSE_HI", 0.25));
++            self.airway.set_wall_tense(js_min(1.0, js_max(0.0, (ab.value * ab_act - lo) / (hi - lo))), dt);
+             let cl = b[ControlKey::CLOSURE.index()];
+             gp.closure = js_max(self.base_closure, if cl.weight > 0.0 { cl.value * js_min(1.0, cl.weight / 2.0) } else { 0.0 });
+             let br = b[ControlKey::BREATH.index()];

@@ -105,11 +105,13 @@ What you need: TextAloud 3 (tested with 3.0.119) or TextAloud 4, registered with
 voice installed for it. A "TextAloud" tab then appears in TF2Speech, and its voices show up as
 [TextAloud] <voice>.
 
-The 31-day limit: TextAloud lets other programs speak through it for only 31 days after it is first installed.
-After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working,
-and TF2Speech says those lines in your default voice (the log says why). Reinstalling does not change that;
-only NextUp, who make TextAloud, can unlock it. TextAloud 4 is recognised since v1.2.2, but speaking through
-it could not be tested yet for that reason.
+The 31-day limit: TextAloud lets other programs speak through it for only 31 days, counted from the first time
+a program uses it on that PC (not from when TextAloud was installed). After that it answers "Your TextAloud API
+Trial period has expired", although TextAloud itself keeps working. TF2Speech then says those lines in your
+default voice and tells you once, in the chat box and on the TextAloud tab. Reinstalling TextAloud or entering
+a new licence code does not restart the 31 days, and NextUp, who make TextAloud, no longer sell this
+connection - but NextUp support (support@nextup.com) may be able to help with your copy. Once they have, click
+Find Voices on the TextAloud tab, or restart TF2Speech. Speaking through TextAloud 4 has been tested and works.
 
 TF2Speech runs TextAloud on a separate, hidden Windows desktop, so its window and error boxes never pop up over
 your game. If TextAloud crashes or freezes it's restarted and the line is tried again; if it keeps failing, its

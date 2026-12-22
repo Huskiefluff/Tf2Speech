@@ -1,6 +1,23 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.6
+------
+Everything from the early versions v1.2.3 and v1.2.5 is now in the normal release (see them below), plus:
+
+- New: vote to skip songs. Players type !skip in chat; once enough different players have voted (you set how
+  many in the DJ window), the DJ's song is skipped and the votes start over with the next song. Whoever
+  requested the song can skip it alone (can be turned off), and an admin's !skip skips at once. Off until you
+  switch it on in the DJ window. Asked for in issue #2.
+- Chimera speaks more clearly again. A speech recogniser on 400 test sentences now gets 21% of the Male voice's
+  words wrong (v1.2.4: 32%) and 21% of the Female's (v1.2.4: 34%):
+  * "f" no longer sounds like "h" ("free" was heard as "haree"), and the pop between "bad guys" is gone.
+  * Small words are said in full where English keeps them ("over there", "four of us").
+  * The Female voice's vowels are clearer ("cat", "keys", "boots"), and so is the Kid's "a" ("cat").
+  * Chimera's engine is now based on its author's version of 21 December 2026.
+- TextAloud: when TextAloud's 31-day trial for other programs runs out, TF2Speech says so once, in the chat box
+  and on the TextAloud tab, and says whom to ask (NextUp support), instead of failing line after line.
+
 v1.2.5 (an early version)
 -------------------------
 This is an early version: it is offered only to people who tick "Get early versions" in Settings -> Updates.

@@ -20,7 +20,7 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **DECtalk Auto-Switch** - DECtalk commands (`[:np]`, `[dah<600,20>]`...) sent with a normal voice are spoken with DECtalk instead of read out as gibberish
 - **Mutes & Spam Guard** - Temporary mutes, plus automatic muting of copy-paste spam
 - **Multiple Games** - Add any Source game (L4D2, GMod, CS:S...) with its own log file, admins and block list
-- **DJ** *(new)* - Play music from your PC, your Subsonic/Navidrome library or YouTube into voice chat, with a queue, ducking under TTS and chat song requests (with optional approval)
+- **DJ** *(new)* - Play music from your PC, your Subsonic/Navidrome library or YouTube into voice chat, with a queue, ducking under TTS, chat song requests (with optional approval) and vote skipping
 - **Soundboard** *(new)* - Sven Co-op style chat sounds: type `yee`, everyone hears it
 - **More voices** *(new)* - Make Windows' extra voices usable, and download free natural-sounding [Piper](https://github.com/rhasspy/piper) voices in dozens of languages with one click
 - **Updates itself** *(new)* - Finds new releases on GitHub and updates with one click, keeping your settings
@@ -29,7 +29,7 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **TextAloud voices** *(new, optional)* - If you own voices that only run inside TextAloud (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
 - **Chimera** *(new in v1.2.2)* - A simulated human voice that speaks and sings: 19 character voices plus your own, `!sing` in chat, harmony voices or a barbershop quartet singing along, and a studio window for songs
 - **Mic back on after a map change** *(new in v1.2.2)* - The game drops your mic on every map change; TF2Speech can turn it back on by itself, or run any console commands you choose (send a bot to spectator, for example)
-- **Volume tab** *(new in v1.2.5, an early version)* - Every volume in one place: overall, one for each kind of voice, one of its own for any single voice (up to 200%), and the music and sound sliders
+- **Volume tab** *(new in v1.2.6)* - Every volume in one place: overall, one for each kind of voice, one of its own for any single voice (up to 200%), and the music and sound sliders
 - **New look** *(new)* - A flat Light / Dark / Match Windows look, or the Classic look; every part resizes smoothly, tabs scroll instead of getting cut off, sharp at any Windows scaling
 
 ---
@@ -246,6 +246,7 @@ The `!tts` prefix can be changed per game in the Settings tab.
 !mute 30       - Mute them for 30 minutes
 !unmute        - Lift the most recent mute
 !skipsong      - Skip the DJ's current song
+!skip          - Vote to skip the DJ's current song (any player, when voting is on; an admin skips at once)
 !approve       - Approve the oldest song request waiting for your OK
 !deny          - Deny it
 ```
@@ -297,6 +298,7 @@ Press **🎵 DJ** to open the music player. Music plays through the same output 
 - **Even loudness** - quiet and loud songs are levelled out; a **Bass** slider tames TF2's boomy voice codec
 - **"Now playing"** - optional announcement through the TTS, in a DJ voice of your choice
 - **Song requests** - `!sr <YouTube link or song name>` in chat. Off / admins only / everyone, from YouTube or your library, with a length limit and a limit on waiting songs per person. Players hear whether their request was accepted or denied. Optional **approval**: requests wait in the Requests tab (or `!approve` / `!deny`) until you OK them. Only YouTube links are accepted (any other link would make your PC load a page a stranger chose).
+- **Vote to skip** - players type `!skip`; once enough different players have voted (you set how many in the DJ window), the song is skipped and the votes start over with the next one. The player who requested a song can skip it alone (can be turned off), and an admin's `!skip` skips at once. Off until you switch it on.
 - **Keyboard** - Space play/pause, Ctrl+→ next, Ctrl+← previous, Ctrl+S stop, Del remove, Ctrl+↑/↓ move, Ctrl+O add files, Ctrl+F YouTube box
 
 ---
@@ -368,7 +370,7 @@ SAPI 4 voices are 32-bit only, so TF2Speech uses a small 32-bit helper of its ow
 
 Some voices sold for TextAloud (for example Acapela "Will From Afar" bought from NextUp) only run inside TextAloud. If TextAloud 3 or 4 is installed, a **TextAloud** tab appears: TF2Speech asks TextAloud to say each line into a sound file and plays it like DECtalk. TextAloud runs on a separate hidden Windows desktop, so its window and any error boxes never appear over your game; if it crashes or freezes it is restarted, and the line falls back to your default voice if needed. Nothing from TextAloud is included - you need your own licensed copy. Without TextAloud this is all invisible.
 
-**The 31-day limit:** TextAloud lets other programs speak through it for only 31 days after it is first installed. After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working, and TF2Speech says those lines in your default voice. Reinstalling does not change that; only NextUp can unlock it. TextAloud 4 is recognised since v1.2.2, but speaking through it could not be tested yet for that reason.
+**The 31-day limit:** TextAloud lets other programs speak through it for only 31 days, counted from the first time a program uses it on that PC - not from when TextAloud was installed. After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working. TF2Speech then says those lines in your default voice and tells you once, in the chat box and on the TextAloud tab. Reinstalling TextAloud or entering a new licence code does not restart the 31 days, and NextUp no longer sells this connection - but NextUp support (support@nextup.com) may be able to help with your copy. Once they have, click **Find Voices** on the TextAloud tab, or restart TF2Speech. Speaking through TextAloud 4 has been tested and works.
 
 ---
 
@@ -482,6 +484,16 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.6
+
+Everything from the early versions [v1.2.3](#whats-new-in-v123-an-early-version) and [v1.2.5](#whats-new-in-v125-an-early-version) is now in the normal release, plus:
+
+- **Vote to skip songs**: players type `!skip`; once enough different players have voted (you set how many in the DJ window), the song is skipped. Whoever requested the song can skip it alone, and an admin's `!skip` skips at once. Off until you switch it on - see [DJ](#dj)
+- **Chimera speaks more clearly again.** On 400 test sentences a speech recogniser gets 21% of the Male voice's words wrong (v1.2.4: 32%) and 21% of the Female's (v1.2.4: 34%). "f" no longer sounds like "h", small words are said in full where English keeps them ("over there", "four of us"), and the Female and Kid voices' vowels are clearer. The engine is now based on its author's version of 21 December 2026
+- **TextAloud**: when its 31-day trial for other programs runs out, TF2Speech says so once and says whom to ask, instead of failing line after line - see [TextAloud voices](#textaloud-voices-optional)
 
 ---
 
