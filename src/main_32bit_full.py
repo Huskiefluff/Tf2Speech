@@ -159,17 +159,27 @@ except Exception as e:
     SAPI4_AVAILABLE = False
     SAPI4_PREFIX = "[SAPI4] "
 
+try:
+    import sapi32_voice  # Windows voices that only exist as 32-bit (Loquendo...)
+    from sapi32_voice import PREFIX as SAPI32_PREFIX
+    SAPI32_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"32-bit voices not available: {e}")
+    SAPI32_AVAILABLE = False
+    SAPI32_PREFIX = "[32-bit] "
+
 
 def is_special_voice(name):
-    """DECtalk, TextAloud, Piper, SAPI 4, SAM, eSpeak and Chimera voices are played by the speech thread itself, not
-    by the Windows voice worker"""
+    """DECtalk, TextAloud, Piper, SAPI 4, 32-bit, SAM, eSpeak and Chimera voices are played by the speech thread
+    itself, not by the Windows voice worker"""
     return bool(name) and (name.startswith("[DECtalk] ") or name.startswith(TEXTALOUD_PREFIX)
                            or name.startswith(PIPER_PREFIX) or name.startswith(SAPI4_PREFIX)
+                           or name.startswith(SAPI32_PREFIX)
                            or name.startswith(SAM_PREFIX) or name.startswith(ESPEAK_PREFIX)
                            or name.startswith(CHIMERA_PREFIX))
 
-# The Volume tab: which kind's volume a voice name falls under (anything else is a Windows voice), and the
-# volume each kind starts with
+# The Volume tab: which kind's volume a voice name falls under (anything else is a Windows voice, the 32-bit ones
+# included), and the volume each kind starts with
 VOLUME_KINDS = (("[DECtalk] ", 'dectalk_volume'), (TEXTALOUD_PREFIX, 'textaloud_volume'),
                 (PIPER_PREFIX, 'piper_volume'), (SAPI4_PREFIX, 'sapi4_volume'), (SAM_PREFIX, 'sam_volume'),
                 (ESPEAK_PREFIX, 'espeak_volume'), (CHIMERA_PREFIX, 'chimera_volume'))
@@ -631,6 +641,8 @@ class TTSReplicaWASAPI:
         if self.textaloud:
             # TextAloud's 31-day trial for other programs has ended: say so once in the window (never a pop-up)
             self.textaloud.on_trial_over = lambda: self.run_on_gui(self.show_textaloud_trial_notice)
+            # TextAloud 4 may save a file type Windows can't read (OGG): the DJ's ffmpeg can, if it's there
+            self.textaloud.ffmpeg = lambda: self.dj.ffmpeg_path() if self.dj else None
         # Free Piper voices and the Windows-voices undo file live in the "voices" folder next to the TTS
         self.voices_dir = Path(self.config.get('voices_dir') or self.get_config_path().parent / 'voices')
         self.piper = voice_installer.PiperVoices(self.voices_dir) if VOICES_AVAILABLE else None
@@ -638,6 +650,8 @@ class TTSReplicaWASAPI:
         # Old SAPI 4 voices (Microsoft Sam 4.0, TruVoice/BonziBuddy...) if SAPI 4 is installed on this PC
         self.sapi4 = sapi4_voice.Sapi4Voices() if SAPI4_AVAILABLE else None
         self.sapi4_volume = float(self.config.get('sapi4_volume', 1.0))
+        # Windows voices only a 32-bit program can use (Loquendo...): those self.voices doesn't have
+        self.sapi32 = sapi32_voice.Sapi32Voices(lambda: [v.name for v in self.voices]) if SAPI32_AVAILABLE else None
         # Retro voices: SAM is built in, eSpeak NG is a free download into the voices folder
         self.sam = sam_voice.SamVoices() if SAM_AVAILABLE else None
         self.sam_volume = float(self.config.get('sam_volume', 1.0))
@@ -681,6 +695,14 @@ class TTSReplicaWASAPI:
                 self.sapi4.refresh()
                 self.run_on_gui(self.on_sapi4_voices)
             threading.Thread(target=find_sapi4, daemon=True).start()
+
+        # The same for Windows voices that only exist as 32-bit
+        if self.sapi32 and self.sapi32.available():
+            def find_sapi32():
+                if self.sapi32.refresh():
+                    logger.info(f"32-bit Windows voices: {', '.join(self.sapi32.voices)}")
+                    self.run_on_gui(self.on_sapi32_voices)
+            threading.Thread(target=find_sapi32, daemon=True).start()
 
         # First run with TextAloud installed: find its voices once (later runs use the saved list)
         if self.textaloud_enabled and 'textaloud_voices' not in self.config:
@@ -2677,6 +2699,7 @@ class TTSReplicaWASAPI:
         ttk.Button(row, text="Undo", command=self.undo_windows_voices).pack(side=tk.LEFT)
         self.windows_voice_label = ttk.Label(win, wraplength=px(760), justify=tk.LEFT)
         self.windows_voice_label.pack(anchor='w', pady=(px(6), 0))
+        self.sapi32_label = ttk.Label(win, wraplength=px(760), justify=tk.LEFT)  # shown when there are some
 
         sf = ttk.LabelFrame(tab, text="Classic SAPI 4 voices (Microsoft Sam 4.0, TruVoice / BonziBuddy...)", padding=px(8))
         sf.pack(fill=tk.X, padx=10, pady=5)
@@ -2796,6 +2819,14 @@ class TTSReplicaWASAPI:
             self.sapi4_test_combo['values'] = names
             if names and not self.sapi4_test_var.get():
                 self.sapi4_test_var.set(names[0])
+        self.refresh_all_voice_lists()
+
+    def on_sapi32_voices(self):
+        names = [n.split(' - ')[0] for n in self.sapi32.voices]
+        if hasattr(self, 'sapi32_label'):
+            self.sapi32_label.config(text=f"32-bit voices found: {', '.join(names)} - in the voice lists as "
+                                          f"{SAPI32_PREFIX}...")
+            self.sapi32_label.pack(anchor='w', pady=(self.px(6), 0))
         self.refresh_all_voice_lists()
 
     def test_sapi4_voice(self):
@@ -3151,7 +3182,7 @@ class TTSReplicaWASAPI:
                         self.dectalk_native.speak(line, voice_name[len("[DECtalk] "):], use_wav=True,
                                                   device_override=self.config.get('audio_device', 'Default'),
                                                   volume=self.voice_volume(voice_name))
-                elif voice_name.startswith(SAPI4_PREFIX):
+                elif voice_name.startswith((SAPI4_PREFIX, SAPI32_PREFIX)):
                     self.speak_sapi4(line, voice_name, user)
                 elif voice_name.startswith(PIPER_PREFIX):
                     self.speak_piper(line, voice_name, user)
@@ -3728,6 +3759,7 @@ Change the name in tts.cfg (echo YourName : !stop) to your own Steam name.
 OTHER
   Voices tab: Windows' extra voices, free Piper voices, old SAPI 4 voices (Sam 4.0, TruVoice -
     [SAPI4] Bonzi) if SAPI 4 is installed, and retro voices: SAM (C64 / Atari, built in) and eSpeak NG.
+    Windows voices that only exist as 32-bit (Loquendo...) are in the voice lists as [32-bit] ...
   Long-form box: longer text or DECtalk songs, spoken in the voice you pick next to it.
   Quick Speak: try a line out loud. Apply saves the Settings tab.
   Announcements tab: what the TTS says when someone is blocked, muted, requests a song...
@@ -4756,12 +4788,12 @@ OTHER
                         else:
                             logger.warning("DECtalk not available, falling back to SAPI5")
                             used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
-                    elif current_voice and current_voice.startswith(SAPI4_PREFIX):
-                        logger.info(f"Using SAPI 4 voice: {current_voice}")
+                    elif current_voice and current_voice.startswith((SAPI4_PREFIX, SAPI32_PREFIX)):
+                        logger.info(f"Using SAPI 4 / 32-bit voice: {current_voice}")
                         if self.speak_sapi4(text_to_speak, current_voice, msg.get('username')):
                             used_special_voice = True
                         else:
-                            logger.warning("SAPI 4 voice unavailable, using the default voice")
+                            logger.warning("SAPI 4 / 32-bit voice unavailable, using the default voice")
                             self.apply_default_voice()
                             used_special_voice = self.speak_windows(text_to_speak, msg.get('username'))
                     elif current_voice and current_voice.startswith(PIPER_PREFIX):
@@ -4860,12 +4892,14 @@ OTHER
 
     # TextAloud voices (Will From Afar etc.)
     def extra_voice_names(self):
-        """TextAloud, Piper, SAPI 4, SAM and eSpeak voices for the voice lists"""
+        """TextAloud, Piper, SAPI 4, 32-bit, SAM, eSpeak and Chimera voices for the voice lists"""
         names = self.textaloud_voice_names()
         if getattr(self, 'piper', None):
             names += self.piper.voice_names()
         if getattr(self, 'sapi4', None):
             names += self.sapi4.voice_names()
+        if getattr(self, 'sapi32', None):
+            names += self.sapi32.voice_names()
         if getattr(self, 'sam', None):
             names += self.sam.voice_names()
         if getattr(self, 'espeak', None):
@@ -4953,10 +4987,12 @@ OTHER
             self.refresh_textaloud_lists()
 
     def speak_sapi4(self, text, voice_name, username):
-        """Speak one message in an old SAPI 4 voice: the 32-bit helper writes a WAV, which plays like DECtalk"""
+        """Speak one message in an old SAPI 4 voice or a 32-bit Windows voice: a 32-bit helper writes a WAV, which
+        plays like DECtalk"""
         from temp_utils import get_temp_file, release_temp_file
         player = getattr(self, 'dectalk_native', None)
-        if not (self.sapi4 and hasattr(player, '_play_wav')):
+        engine = self.sapi32 if voice_name.startswith(SAPI32_PREFIX) else self.sapi4
+        if not (engine and hasattr(player, '_play_wav')):
             return False
         wav_path = get_temp_file(suffix='.wav', prefix='tts_sapi4_')
         player.stop_requested = False
@@ -4964,13 +5000,13 @@ OTHER
         def stopped():
             return player.stop_requested or self.currently_speaking_user != username
         try:
-            if not self.sapi4.render(text, voice_name[len(SAPI4_PREFIX):], wav_path, should_stop=stopped):
+            if not engine.render(text, voice_name[len(engine.PREFIX):], wav_path, should_stop=stopped):
                 return stopped()  # cut off by !stop or a mute: not a failure
             if not stopped():
                 player._play_wav(wav_path, self.config.get('audio_device', 'Default'), self.voice_volume(voice_name))
             return True
         except Exception as e:
-            logger.error(f"SAPI 4 voice '{voice_name}' failed: {e}")
+            logger.error(f"Voice '{voice_name}' failed: {e}")
             return False
         finally:
             release_temp_file(wav_path)
@@ -7197,6 +7233,8 @@ OTHER
             self.piper.shutdown()
         if getattr(self, 'sapi4', None):
             self.sapi4.shutdown()
+        if getattr(self, 'sapi32', None):
+            self.sapi32.shutdown()
         self.remember_window_size()
         self.save_config()
         self.root.destroy()

@@ -27,10 +27,10 @@ PRESETS = {
 }
 
 
-def helper_path():
-    """sapi4_tts.exe: unpacked next to the program in the built exe, in src\\ when run from source"""
+def helper_path(name='sapi4_tts.exe'):
+    """The helper: unpacked next to the program in the built exe, in src\\ when run from source"""
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
-    return base / 'sapi4_tts.exe'
+    return base / name
 
 
 def sapi4_installed():
@@ -50,6 +50,11 @@ def display_name(mode):
 
 
 class Sapi4Voices:
+    """Also the base of sapi32_voice.Sapi32Voices, whose helper takes the same commands"""
+    KIND = "SAPI 4"
+    PREFIX = PREFIX
+    HELPER = 'sapi4_tts.exe'
+
     def __init__(self, idle_minutes=10):
         self.idle_minutes = idle_minutes
         self.proc = None
@@ -59,17 +64,17 @@ class Sapi4Voices:
         self._watch = None
 
     def available(self):
-        return helper_path().exists() and sapi4_installed()
+        return helper_path(self.HELPER).exists() and sapi4_installed()
 
     # ---------------------------------------------------------------- helper process
     def _start(self):
         if self.proc and self.proc.poll() is None:
             return self.proc
-        self.proc = subprocess.Popen([str(helper_path())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([str(helper_path(self.HELPER))], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1,
                                      creationflags=NO_WINDOW)
         if self._watch is None:
-            self._watch = threading.Thread(target=self._idle_watch, daemon=True, name='SAPI4 idle')
+            self._watch = threading.Thread(target=self._idle_watch, daemon=True, name=f'{self.KIND} idle')
             self._watch.start()
         return self.proc
 
@@ -132,12 +137,12 @@ class Sapi4Voices:
         return voices
 
     def voice_names(self):
-        return [PREFIX + name for name in self.voices]
+        return [self.PREFIX + name for name in self.voices]
 
     def render(self, text, name, wav_path, should_stop=None):
         """Write text in the voice called name (without the prefix) to wav_path. True when done."""
         if name not in self.voices:
-            raise FileNotFoundError(f"SAPI 4 voice {name} isn't installed")
+            raise FileNotFoundError(f"{self.KIND} voice {name} isn't installed")
         mode, pitch, speed = self.voices[name]
         text = ' '.join((text or '').split())  # also removes tabs and line breaks (the helper's separators)
         if not text:
@@ -159,7 +164,7 @@ class Sapi4Voices:
                     return False  # stopped (or stuck) - not retried
                 if lines and lines[-1] == "OK" and os.path.exists(wav_path):
                     return True
-                logger.warning(f"SAPI 4 voice {name}: {lines[-1] if lines else 'no answer'}")
+                logger.warning(f"{self.KIND} voice {name}: {lines[-1] if lines else 'no answer'}")
                 self._kill()
         return False
 

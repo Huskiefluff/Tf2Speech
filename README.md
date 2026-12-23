@@ -26,6 +26,7 @@ A spiritual successor to the original TF2Speech program, allowing players to com
 - **Updates itself** *(new)* - Finds new releases on GitHub and updates with one click, keeping your settings
 - **Retro voices** *(new in v1.2.0)* - SAM, the 1982 Commodore 64 / Atari / Apple II voice, built in with its six original presets, and classic eSpeak NG robot voices as a free one-click download
 - **Classic SAPI 4 voices** *(new, optional)* - If the old SAPI 4 voices are installed on your PC (Microsoft Sam 4.0, L&H TruVoice...), they work too - including a ready-made BonziBuddy voice
+- **32-bit Windows voices** *(new in v1.2.7)* - Voices made for 32-bit programs only, such as Loquendo's, work too, without TextAloud
 - **TextAloud voices** *(new, optional)* - If you own voices that only run inside TextAloud (e.g. Acapela Will From Afar), TF2Speech can use them through TextAloud, completely hidden
 - **Chimera** *(new in v1.2.2)* - A simulated human voice that speaks and sings: 19 character voices plus your own, `!sing` in chat, harmony voices or a barbershop quartet singing along, and a studio window for songs
 - **Mic back on after a map change** *(new in v1.2.2)* - The game drops your mic on every map change; TF2Speech can turn it back on by itself, or run any console commands you choose (send a bot to spectator, for example)
@@ -78,7 +79,7 @@ The zip also has `VOICES.txt` (every kind of voice TF2Speech can use and what th
 
 3. Find the executable in `dist/`
 
-The small SAPI 4 helper `src/sapi4_tts.exe` comes ready-built. To rebuild it after changing `tools/sapi4_tts/sapi4_tts.cpp`, run `tools/sapi4_tts/build_sapi4_tts.bat` (needs the Visual Studio C++ build tools). The same goes for SAM: `src/sam.exe` is built from `tools/sam/src` by `tools/sam/build_sam.bat`.
+The small SAPI 4 helper `src/sapi4_tts.exe` comes ready-built. To rebuild it after changing `tools/sapi4_tts/sapi4_tts.cpp`, run `tools/sapi4_tts/build_sapi4_tts.bat` (needs the Visual Studio C++ build tools). The same goes for the helper for 32-bit Windows voices, `src/sapi32_tts.exe` (`tools/sapi32_tts/build_sapi32_tts.bat`), and for SAM: `src/sam.exe` is built from `tools/sam/src` by `tools/sam/build_sam.bat`.
 
 `src/chimera.exe` (the CHIMERA vocal synth) comes ready-built too; [tools/chimera](tools/chimera) has our patch and the steps to rebuild it with Rust.
 
@@ -366,11 +367,21 @@ SAPI 4 voices are 32-bit only, so TF2Speech uses a small 32-bit helper of its ow
 !tts /sam dfdfdfdfdfdfdfdfe        - Helicopter
 ```
 
+### 32-bit Windows voices
+
+Some Windows (SAPI 5) voices were made for 32-bit programs only - Loquendo's, for example. TF2Speech is a 64-bit program and Windows doesn't show it those, so a small 32-bit helper of its own (`sapi32_tts.exe`, source in [tools/sapi32_tts](tools/sapi32_tts), MIT) speaks them through Windows' own speech interface. They appear in every voice list as `[32-bit] ...`; the **Voices** tab says which ones were found. `!stop`, mutes, the output device and the music ducking all apply, and their volume is the Windows voices' (or their own) on the [Volume](#volume) tab. No voices are included.
+
+Voices that only work inside one program, such as NextUp's Acapela voices for TextAloud, are not among them. Control codes typed in chat don't reach these voices.
+
+---
+
 ### TextAloud voices (optional)
 
 Some voices sold for TextAloud (for example Acapela "Will From Afar" bought from NextUp) only run inside TextAloud. If TextAloud 3 or 4 is installed, a **TextAloud** tab appears: TF2Speech asks TextAloud to say each line into a sound file and plays it like DECtalk. TextAloud runs on a separate hidden Windows desktop, so its window and any error boxes never appear over your game; if it crashes or freezes it is restarted, and the line falls back to your default voice if needed. Nothing from TextAloud is included - you need your own licensed copy. Without TextAloud this is all invisible.
 
 **The 31-day limit:** TextAloud lets other programs speak through it for only 31 days, counted from the first time a program uses it on that PC - not from when TextAloud was installed. After that it answers "Your TextAloud API Trial period has expired", although TextAloud itself keeps working. TF2Speech then says those lines in your default voice and tells you once, in the chat box and on the TextAloud tab. Reinstalling TextAloud or entering a new licence code does not restart the 31 days, and NextUp no longer sells this connection - but NextUp support (support@nextup.com) may be able to help with your copy. Once they have, click **Find Voices** on the TextAloud tab, or restart TF2Speech. Speaking through TextAloud 4 has been tested and works.
+
+**File format:** TextAloud 4 saves lines as the kind of file set in its own **Settings → Audio File Options → Audio File Format**. Any of them will do: WAV is used as it is, MP3 and WMA are converted by Windows in a few hundredths of a second, and OGG needs the DJ's ffmpeg.
 
 ---
 
@@ -484,6 +495,13 @@ DECtalk supports phoneme commands for songs and sound effects!
 
 ### Something went wrong
 - Everything is logged to `tts_tf2.log` next to the exe (never what people say in chat)
+
+---
+
+## What's new in v1.2.7
+
+- **TextAloud 4 voices work with TextAloud's own settings.** TextAloud 4 saves its lines as MP3 files unless you change that, and TF2Speech waited for a WAV file, so the default voice spoke instead. It now takes whatever TextAloud saves and converts it - see [TextAloud voices](#textaloud-voices-optional)
+- **32-bit Windows voices**: voices made for 32-bit programs only, such as Loquendo's, now show up in every voice list as `[32-bit] ...`, without TextAloud - see [32-bit Windows voices](#32-bit-windows-voices)
 
 ---
 
@@ -631,6 +649,7 @@ Offered only to people who tick **Get early versions** in Settings → Updates.
 - SAPI5 voices are property of Microsoft and included with Windows; TF2Speech doesn't distribute any voices
 - FFmpeg (LGPL), yt-dlp (Unlicense), Piper (MIT) and Piper voices are not distributed with TF2Speech; they are downloaded from their official sources on request
 - SAPI 4 (Microsoft) and SAPI 4 voices (Microsoft, Lernout & Hauspie) are not included; TF2Speech's own helper only uses voices already installed on your PC
+- 32-bit Windows voices are not included; TF2Speech's own helper only uses voices already installed on your PC, through Windows' speech interface
 - TextAloud and voices bought for it are not included; TF2Speech only talks to a copy you installed and licensed yourself, through TextAloud's own automation interface
 - CHIMERA (MIT, by Jameson Hodge) is built in as `chimera.exe`, built from its source with our additions. It contains the CMU Pronouncing Dictionary and pinyin data under their own licences (see `THIRD-PARTY-NOTICES.txt`). The tunes that come with the Chimera studio are in the public domain
 - This project is not affiliated with Valve or Team Fortress 2

@@ -42,8 +42,13 @@ Windows voices (SAPI 5)
 The voices that come with Windows (Microsoft David, Zira... depending on your Windows language).
 
 Any other SAPI 5 voice installed on the PC for 64-bit programs shows up too, e.g. voices you bought from
-IVONA, Cepstral, CereProc or NeoSpeech. Voices that were only installed for 32-bit programs don't show up,
-because TF2Speech is a 64-bit program.
+IVONA, Cepstral, CereProc or NeoSpeech.
+
+Voices made for 32-bit programs only (Loquendo's, for example) show up as  [32-bit] <voice>.  TF2Speech is a
+64-bit program and can't load those itself, so a small helper of its own (sapi32_tts.exe, built into the exe;
+source on GitHub, MIT) speaks them through Windows. The Voices tab says which ones were found. Their volume is
+the Windows voices' on the Volume tab, or their own. Voices that only work inside one program, such as NextUp's
+Acapela voices for TextAloud, are not among them. Control codes typed in chat don't reach these voices.
 
 
 FREE EXTRAS - ONE CLICK IN THE VOICES TAB
@@ -113,6 +118,9 @@ a new licence code does not restart the 31 days, and NextUp, who make TextAloud,
 connection - but NextUp support (support@nextup.com) may be able to help with your copy. Once they have, click
 Find Voices on the TextAloud tab, or restart TF2Speech. Speaking through TextAloud 4 has been tested and works.
 
+The kind of file TextAloud saves (its Settings -> Audio File Options -> Audio File Format) doesn't matter: WAV is
+used as it is, MP3 and WMA are converted, and OGG needs the DJ's ffmpeg. WAV is a touch quicker.
+
 TF2Speech runs TextAloud on a separate, hidden Windows desktop, so its window and error boxes never pop up over
 your game. If TextAloud crashes or freezes it's restarted and the line is tried again; if it keeps failing, its
 voices use your default voice for a few minutes. If you have TextAloud open yourself, TF2Speech uses that copy
@@ -122,5 +130,5 @@ and leaves it open. Without TextAloud, the tab is hidden.
 ALL VOICES
 ==========
 !stop, mutes, blocks, the output device and the DJ's music ducking work the same with every kind of voice. If a
-[Piper], [eSpeak], [SAPI4] or [TextAloud] voice someone picked isn't available (uninstalled, removed, not working), that
+[Piper], [eSpeak], [SAPI4], [32-bit] or [TextAloud] voice someone picked isn't available (uninstalled, removed, not working), that
 line is spoken in your default voice instead.

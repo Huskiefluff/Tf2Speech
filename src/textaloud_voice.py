@@ -23,6 +23,8 @@ import logging
 import threading
 import subprocess
 
+import audio_decode
+
 try:
     import pythoncom
     import win32com.client
@@ -46,7 +48,8 @@ TAG_CHARS = re.compile(r'[{}<>\\]')
 # TextAloud's names for a 22 kHz mono 16-bit WAV (352.8 kbps); other values are rejected as invalid
 WAV_FORMAT = ("WAV", "352.8", "22.05", "Mono")
 # TextAloud 4.0.73 answers that call (SetOutputFileFormat) with an access violation whatever the values, so
-# version 4 gets its other call for it, SetWavFormat: sample rate, bits, mode
+# version 4 gets its other call for it, SetWavFormat: sample rate, bits, mode. That one doesn't choose the file
+# type, though: version 4 writes the type its own settings say, MP3 on a fresh install - see _written_file
 WAV_FORMAT_4 = ("22.05", "16", "Mono")
 
 DESKTOP_NAME = "TTS_TextAloud"  # the invisible desktop TextAloud lives on
@@ -248,6 +251,41 @@ def _set_wav_output(ta, progid):
     raise refused
 
 
+def _files_for(wav_path):
+    """Every file TextAloud has written for this line. It takes the ending off the name it is given and puts its
+    own on ("line.wav" becomes "line.mp3" when its settings say MP3); the rest of the name is random, so these
+    are ours. The asked-for .wav comes first."""
+    folder, name = os.path.split(wav_path)
+    stem = os.path.splitext(name)[0] + '.'
+    try:
+        found = [os.path.join(folder, f) for f in os.listdir(folder) if f.startswith(stem)]
+    except OSError:
+        return []
+    return sorted(found, key=lambda f: (os.path.normcase(f) != os.path.normcase(wav_path), f))
+
+
+def _written_file(wav_path):
+    """(path, size) of what TextAloud has written for this line so far, (None, 0) if nothing"""
+    for path in _files_for(wav_path):
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue
+        if size > 44:  # more than an empty WAV's header
+            return path, size
+    return None, 0
+
+
+def _remove_files_for(wav_path, keep_wav=False):
+    for path in _files_for(wav_path):
+        if keep_wav and os.path.normcase(path) == os.path.normcase(wav_path):
+            continue
+        try:
+            os.remove(path)
+        except OSError:
+            pass  # TextAloud still has it open: the temp folder is emptied when the TTS closes
+
+
 def _ask_to_close():
     """Ask TextAloud's own window to close, as its Exit does. TextAloud 4 needs this: it stays open after the
     Shutdown call. Run it on the thread that talks to TextAloud - a window on the hidden desktop only takes
@@ -384,6 +422,8 @@ class TextAloudVoices:
         self._watcher = None
         self.trial_over = False           # TextAloud refused: its trial for other programs has ended
         self.on_trial_over = None         # called once (from the speech thread) when that happens
+        self.ffmpeg = lambda: None        # the DJ's ffmpeg, for a file type Windows can't read
+        self._file_type = '.wav'          # what TextAloud wrote last time (logged when it changes)
 
     # ------------------------------------------------------------------ health
     def available(self):
@@ -580,19 +620,20 @@ class TextAloudVoices:
                     except Exception:
                         pass
                     return False
-                size = os.path.getsize(wav_path) if os.path.exists(wav_path) else 0
-                if size > 44 and size == last_size and ta.ServerIdle:
-                    return True
+                path, size = _written_file(wav_path)
+                if path and size == last_size and ta.ServerIdle:
+                    return path
                 last_size = size
             logger.warning(f"TextAloud did not finish '{voice}' in time")
             return False
 
         for attempt in (1, 2):
-            if os.path.exists(wav_path):
-                os.remove(wav_path)  # an existing file can make TextAloud ask about overwriting
+            _remove_files_for(wav_path)  # an existing file can make TextAloud ask about overwriting
             self.last_used = time.time()
+            done = False
             try:
-                return self._run(job, timeout=wait + 6)  # + time for TextAloud to start (2-3 s)
+                done = self._finish(self._run(job, timeout=wait + 6), wav_path)  # + 2-3 s for TextAloud to start
+                return done
             except TextAloudFailed as e:
                 self._failed(f"{e} on '{voice}'")
                 if attempt == 2 or not self.available() or (should_stop and should_stop()):
@@ -605,7 +646,26 @@ class TextAloudVoices:
                 return False
             finally:
                 self.last_used = time.time()
+                _remove_files_for(wav_path, keep_wav=done)
         return False
+
+    def _finish(self, written, wav_path):
+        """Make the file TextAloud wrote the WAV that was asked for. True when it's there."""
+        if not written:
+            return False
+        kind = os.path.splitext(written)[1].lower()
+        if kind != self._file_type:
+            self._file_type = kind
+            logger.info(f"TextAloud saves its audio as {kind} files here" + ('' if kind == '.wav' else ' - converting them'))
+        if audio_decode.is_plain_wav(written) and os.path.normcase(written) == os.path.normcase(wav_path):
+            return True
+        try:
+            audio_decode.to_wav(written, wav_path, self.ffmpeg())
+            return True
+        except Exception as e:
+            logger.error(f"TextAloud saved the line as a {kind} file, which can't be read on this PC ({e}). In "
+                         f"TextAloud, set Settings > Audio File Options > Audio File Format to Wav (PCM)")
+            return False
 
     def shutdown(self):
         """Close TextAloud if the TTS started it (and make sure a crash box on the way out doesn't linger)."""

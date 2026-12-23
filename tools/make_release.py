@@ -62,6 +62,8 @@ licence. Their full licence texts follow the list.
                   DECtalk and object, please open an issue at https://github.com/Huskiefluff/Tf2Speech/issues
   sapi4_tts.exe   TF2Speech's own SAPI 4 helper (MIT, source in tools/sapi4_tts), built with Microsoft Visual
                   C++. No SAPI 4 or voice files from Microsoft or Lernout & Hauspie are included.
+  sapi32_tts.exe  TF2Speech's own helper for 32-bit Windows voices (MIT, source in tools/sapi32_tts), built with
+                  Microsoft Visual C++. No voices are included.
   sam.exe         SAM - Software Automatic Mouth, published in 1982 by Don't Ask Software (later SoftVoice,
                   Inc.), who hold its copyright. Built unmodified with Microsoft Visual C++ from the
                   reverse-engineered C version by Sebastian Macke and others, https://github.com/s-macke/SAM

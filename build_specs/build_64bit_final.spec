@@ -31,6 +31,8 @@ datas = [
     
     # 32-bit helper that speaks with old SAPI 4 voices (built from tools/sapi4_tts)
     (str(project_root / 'src' / 'sapi4_tts.exe'), '.'),
+    # 32-bit helper for Windows voices that only exist as 32-bit (built from tools/sapi32_tts)
+    (str(project_root / 'src' / 'sapi32_tts.exe'), '.'),
 
     # SAM (Software Automatic Mouth, 1982), built from tools/sam
     (str(project_root / 'src' / 'sam.exe'), '.'),
@@ -120,6 +122,8 @@ a = Analysis(
         'ui_theme',  # flat Light/Dark and Classic looks, scaling, scrolling tabs, smooth resizing
         'voice_installer',  # Voices tab: Windows' extra voices, free Piper voices
         'sapi4_voice',  # old SAPI 4 voices (Sam 4.0, TruVoice/BonziBuddy) via sapi4_tts.exe
+        'sapi32_voice',  # Windows voices that only exist as 32-bit (Loquendo...) via sapi32_tts.exe
+        'audio_decode',  # TextAloud lines saved as MP3/WMA
         'sam_voice',  # SAM (C64 / Atari / Apple II voice) via sam.exe
         'chimera_engine',  # CHIMERA: runs chimera.exe, sings and mixes songs, instruments, effects
         'chimera_voice',  # [Chimera] TTS voices (presets + your own)

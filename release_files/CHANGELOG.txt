@@ -1,6 +1,16 @@
 TF2Speech v{version} - what's new
 ==============================
 
+v1.2.7
+------
+- Fixed: TextAloud 4 voices were never heard on many PCs, and the default voice spoke instead. TextAloud 4 saves
+  its lines as the kind of file its own settings say - MP3, unless you changed it - and TF2Speech waited for a
+  WAV file. It now takes whatever TextAloud saves and converts it, which takes a few hundredths of a second.
+  Found with the TextAloud log in issue #2.
+- New: Windows voices that were made for 32-bit programs only, such as Loquendo's, now show up in every voice
+  list as [32-bit] <voice>. TF2Speech is a 64-bit program and couldn't see them before. They don't need
+  TextAloud. The Voices tab says which ones were found.
+
 v1.2.6
 ------
 Everything from the early versions v1.2.3 and v1.2.5 is now in the normal release (see them below), plus:
